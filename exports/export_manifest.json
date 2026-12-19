@@ -1,0 +1,278 @@
+{
+  "model": {
+    "name": "BCResNet-1.0 (BCResNets base_c=8)",
+    "num_classes": 19,
+    "tau": 1.0,
+    "base_c": 8,
+    "checkpoint": "checkpoints/final_all.pt",
+    "checkpoint_metadata": {
+      "heldout_speaker": null,
+      "trained_speakers": [
+        "a10og",
+        "c12zc",
+        "e06ar",
+        "i08uu",
+        "l04ac",
+        "l11it",
+        "o08ea",
+        "r09aa",
+        "r10uo",
+        "u07ua",
+        "v01na"
+      ],
+      "best_epoch": 67,
+      "best_val_acc": 0.8571428656578064
+    }
+  },
+  "created_utc": "2026-12-18T17:15:05.816017+00:00",
+  "labels_file": "labels.json",
+  "labels": {
+    "0": "01_Trigger photo",
+    "1": "02_Autofocus",
+    "2": "03_Move right",
+    "3": "04_Move left",
+    "4": "05_Move forward",
+    "5": "06_Move backward",
+    "6": "07_Zoom in",
+    "7": "08_Zoom out",
+    "8": "09_Focus in",
+    "9": "10_Focus out",
+    "10": "11_Stop movement",
+    "11": "12_Reduce illumination",
+    "12": "13_Increase illumination",
+    "13": "14_Illumination on",
+    "14": "15_Illumination off",
+    "15": "16_Fluorescence on",
+    "16": "17_Fluorescence off",
+    "17": "18_Video on",
+    "18": "19_Video off"
+  },
+  "input": {
+    "name": "audio",
+    "shape": [
+      1,
+      1,
+      48000
+    ],
+    "dtype": "float32",
+    "sample_rate": 16000,
+    "channels": 1,
+    "duration_s": 3.0,
+    "format": "mono PCM16 normalized by dividing by 32768.0, shape [1,1,48000]"
+  },
+  "output": {
+    "name": "logits",
+    "shape": [
+      1,
+      19
+    ],
+    "dtype": "float32",
+    "activation": "raw logits; apply softmax for class probabilities"
+  },
+  "mel_parameters": {
+    "sample_rate": 16000,
+    "n_fft": 512,
+    "win_length": 480,
+    "hop_length": 160,
+    "n_mels": 40,
+    "power": 2.0,
+    "window": "hann (periodic)",
+    "center": true,
+    "pad_mode": "reflect",
+    "mel_scale": "htk",
+    "f_min": 0.0,
+    "f_max": 8000.0,
+    "log_eps": 1e-06,
+    "output_shape": [
+      1,
+      1,
+      40,
+      301
+    ],
+    "embedded": true
+  },
+  "verification_samples": {
+    "count": 48,
+    "selection": "deterministic validation hash bucket (not used for training)",
+    "relative_paths": [
+      "01_Trigger photo/Bild aufnehmen/a10og.wav",
+      "01_Trigger photo/Foto/r09aa.wav",
+      "02_Autofocus/Autofokus/e06ar.wav",
+      "02_Autofocus/automatisch fokussieren/u07ua.wav",
+      "03_Move right/nach rechts bewegen/v01na.wav",
+      "03_Move right/nach rechts/i08uu.wav",
+      "04_Move left/Links/u07ua.wav",
+      "04_Move left/bewegen nach links/r10uo.wav",
+      "04_Move left/nach links bewegen/o08ea.wav",
+      "05_Move forward/Vor/a10og.wav",
+      "05_Move forward/nach vorne/v01na.wav",
+      "05_Move forward/vor fahren/r09aa.wav",
+      "06_Move backward/bewegen nach hinten/u07ua.wav",
+      "06_Move backward/nach hinten fahren/l04ac.wav",
+      "06_Move backward/nach hinten/l11it.wav",
+      "07_Zoom in/Zoom rein/r10uo.wav",
+      "07_Zoom in/stärker vergrößern/r10uo.wav",
+      "07_Zoom in/vergrößern/r10uo.wav",
+      "08_Zoom out/zoomen raus/a10og.wav",
+      "09_Focus in/Fokus weit/r10uo.wav",
+      "09_Focus in/weit stellen/e06ar.wav",
+      "10_Focus out/Fokus näher stellen/a10og.wav",
+      "11_Stop movement/Aktion Stop/v01na.wav",
+      "11_Stop movement/Stop Aktion/u07ua.wav",
+      "12_Reduce illumination/Licht dimmen/r09aa.wav",
+      "12_Reduce illumination/Licht dunkler/l04ac.wav",
+      "12_Reduce illumination/Licht reduzieren/r09aa.wav",
+      "12_Reduce illumination/dunkler machen/r09aa.wav",
+      "13_Increase illumination/Heller/u07ua.wav",
+      "13_Increase illumination/mehr Beleuchtung/u07ua.wav",
+      "14_Illumination on/Licht an/u07ua.wav",
+      "15_Illumination off/Beleuchtung ausschalten/r10uo.wav",
+      "15_Illumination off/Licht ausschalten/l11it.wav",
+      "16_Fluorescence on/ALA an/a10og.wav",
+      "16_Fluorescence on/ALA an/v01na.wav",
+      "16_Fluorescence on/Fluoreszenz einschalten/e06ar.wav",
+      "16_Fluorescence on/UV/l04ac.wav",
+      "17_Fluorescence off/ALA aus/r09aa.wav",
+      "17_Fluorescence off/Fluoreszenz aus/i08uu.wav",
+      "17_Fluorescence off/Fluoreszenz deaktivieren/v01na.wav",
+      "18_Video on/Aufnahme starten/c12zc.wav",
+      "18_Video on/Start Video/r09aa.wav",
+      "18_Video on/Video aufnehmen/v01na.wav",
+      "18_Video on/Video start/l04ac.wav",
+      "18_Video on/filmen/c12zc.wav",
+      "19_Video off/Video aus/i08uu.wav",
+      "19_Video off/Videoaufnahme stoppen/l04ac.wav",
+      "19_Video off/stoppen Video/r09aa.wav"
+    ]
+  },
+  "frontend_parity_vs_utils_LogMel": {
+    "max_abs_error": 0.00042057037353515625,
+    "mean_abs_error": 9.844819714999176e-07,
+    "ref_shape": [
+      48,
+      1,
+      40,
+      301
+    ],
+    "out_shape": [
+      48,
+      1,
+      40,
+      301
+    ],
+    "samples_checked": 48
+  },
+  "export_wrapper_parity_vs_pytorch": {
+    "max_abs_logit_error": 1.9550323486328125e-05,
+    "mean_abs_logit_error": 2.574676955191535e-06,
+    "top1_agreement": 1.0,
+    "num_samples": 48
+  },
+  "onnx": {
+    "file": "bcresnet19.onnx",
+    "size_bytes": 1186637,
+    "opset": [
+      [
+        "ai.onnx",
+        17
+      ]
+    ],
+    "inputs": [
+      {
+        "name": "audio",
+        "shape": [
+          1,
+          1,
+          48000
+        ],
+        "type": "tensor(float)"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "logits",
+        "shape": [
+          1,
+          19
+        ],
+        "type": "tensor(float)"
+      }
+    ],
+    "runtime_checked": "onnxruntime CPUExecutionProvider",
+    "parity_vs_pytorch_export_wrapper": {
+      "max_abs_logit_error": 5.245208740234375e-06,
+      "mean_abs_logit_error": 8.009476459847065e-07,
+      "top1_agreement": 1.0,
+      "num_samples": 48
+    },
+    "parity_vs_raw_pytorch_model": {
+      "max_abs_logit_error": 1.9550323486328125e-05,
+      "mean_abs_logit_error": 2.6208610961475642e-06,
+      "top1_agreement": 1.0
+    }
+  },
+  "tflite": {
+    "status": "ok",
+    "converter": "onnx2tf (flatbuffer_direct, float32)",
+    "file": "bcresnet19.tflite",
+    "size_bytes": 1180548,
+    "input": {
+      "name": "audio",
+      "shape": [
+        1,
+        1,
+        48000
+      ],
+      "dtype": "float32"
+    },
+    "output": {
+      "name": "logits",
+      "shape": [
+        1,
+        19
+      ],
+      "dtype": "float32"
+    },
+    "parity_vs_onnx": {
+      "max_abs_logit_error": 1.049041748046875e-05,
+      "mean_abs_logit_error": 1.2953910299984273e-06,
+      "top1_agreement": 1.0,
+      "num_samples": 48
+    },
+    "parity_vs_pytorch": {
+      "max_abs_logit_error": 8.58306884765625e-06,
+      "mean_abs_logit_error": 1.1643073776212987e-06,
+      "top1_agreement": 1.0
+    }
+  },
+  "confidence_threshold": {
+    "recommended": 0.59,
+    "source": "results/metrics.json (LOSO out-of-fold tuning)",
+    "behavior": "Compute softmax over the 19 logits. Accept top-1 if max probability >= threshold; otherwise report the clip as uncertain/retry (do not trigger a command)."
+  },
+  "copied_evaluation_artifacts": {
+    "metrics.json": "metrics.json",
+    "confusion_matrix.csv": "confusion_matrix.csv",
+    "confusion_matrix.png": "confusion_matrix.png"
+  },
+  "loso_metrics_summary": {
+    "evaluation": "leave-one-speaker-out (LOSO)",
+    "speakers_included": [
+      "a10og",
+      "c12zc",
+      "e06ar",
+      "i08uu",
+      "l04ac",
+      "l11it",
+      "o08ea",
+      "r09aa",
+      "r10uo",
+      "u07ua",
+      "v01na"
+    ],
+    "num_samples_evaluated": 1450,
+    "overall_accuracy": 0.4827586206896552,
+    "macro_f1": 0.4806435580288561,
+    "recommended_threshold": 0.59
+  }
+}

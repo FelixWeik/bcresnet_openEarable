@@ -42,6 +42,49 @@ python main.py --tau 1 --gpu 1 --ver 1
 ```
 The downloaded dataset will be saved to the data/ directory by default.
 
+## German 19-command NeuroClutch pipeline
+
+This repository also contains a complete training, LOSO evaluation, inference
+and Android export pipeline for the German 19-command keyword-spotting dataset
+under `data/Snippets_3s_16k` (3 s, mono, 16 kHz, PCM16 WAVs).
+
+```bash
+# Fast CPU smoke test
+.venv/bin/python train_custom.py --smoke-test
+
+# Full leave-one-speaker-out evaluation (11 speaker folds, 80 epochs each)
+.venv/bin/python train_custom.py --epochs 80 --batch-size 32 --num-workers 0 --lr 0.02 --bf16
+
+# Final model trained on all speakers, then ONNX + TFLite export
+.venv/bin/python train_custom.py --train-all --epochs 80 --batch-size 32 --num-workers 0 --lr 0.02 --bf16
+.venv/bin/python export_models.py --checkpoint checkpoints/final_all.pt --results-dir results
+
+# Predict top-3 classes with the tuned confidence threshold (0.59)
+.venv/bin/python predict_wav.py --wav path/to/clip.wav --threshold 0.59
+```
+
+Useful options: `--speaker o08ea` / `--folds o08ea,c12zc` to run selected LOSO
+folds, `--tau {1,1.5,2,3,6,8}`, `--epochs`, `--batch-size`, `--num-workers`,
+`--device`, `--threads`, `--bf16`, `--noise-dir`, and `--threshold` in
+`predict_wav.py`.
+
+Outputs:
+
+- `results/`: `metrics.json`, `confusion_matrix.csv/png`,
+  `out_of_fold_predictions.csv`, `labels.json`, per-fold metrics.
+- `checkpoints/`: best checkpoint per speaker fold (`fold_<speaker>.pt`) and the
+  final all-speaker model (`final_all.pt`).
+- `exports/`: `bcresnet19.onnx`, `bcresnet19.tflite`, `labels.json`,
+  `export_manifest.json`, `metrics.json`, confusion matrix artifacts.
+- `EXPORT.md`: inference contract, tensor shapes/dtypes, normalization, mel
+  parameters, threshold behavior and Flutter/Kotlin integration guidance.
+
+`train_custom.py` validates the loader (sorted class folder ordering,
+1,450 WAVs, 48,000 samples each, 11 speakers, manifest consistency) before
+training and uses `soundfile` for decoding. Reported metrics are always on
+speaker-disjoint LOSO folds; a deterministic hash-based 10% validation split of
+the training speakers is used only for checkpoint selection.
+
 ## Reference
 If you find our work useful for your research, please cite the following:
 ```
