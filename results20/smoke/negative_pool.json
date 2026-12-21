@@ -1,0 +1,83 @@
+{
+  "cache_dir": "data/noise_cache",
+  "source_m4a": "data/NeuroOP_Ger\u00e4usche_echt_241111.m4a",
+  "decoded_cache_wav": "data/noise_cache/background_16k_mono_pcm16.wav",
+  "decoded_duration_s": 4036.0000625,
+  "num_real_windows_total": 1345,
+  "num_real_windows_excluded": 0,
+  "excluded_windows": [],
+  "excluded_reason": null,
+  "real_window_rms_dbfs_median": -31.295555861275943,
+  "real_window_rms_dbfs_min": -36.728820726585255,
+  "real_window_rms_dbfs_max": -23.68226541886207,
+  "split_rule": "Deterministic SHA-256 hash-ranked split: windows ordered by SHA-256('<salt>:split:window:<index>'); lowest train_frac go to train, next val_frac to validation, remaining to held-out evaluation. Synthetic pool counts are derived from each real pool at the configured real mix.",
+  "split_salt": "kws20-noise-split-v1",
+  "split_fractions": {
+    "train": 0.7,
+    "val": 0.1,
+    "eval": 0.20000000000000004
+  },
+  "fixed_across_loso_folds": true,
+  "heldout_and_val_never_used_for_training": true,
+  "disjoint_real_pools_verified": true,
+  "real_mix_fraction": 0.55,
+  "synthetic_types": [
+    "white",
+    "pink"
+  ],
+  "synthetic_rms_levels_db": [
+    -75.0,
+    -70.0,
+    -65.0,
+    -60.0,
+    -55.0,
+    -50.0,
+    -45.0,
+    -40.0,
+    -35.0
+  ],
+  "real_noise_gain_range_db": [
+    -30.0,
+    0.0
+  ],
+  "real_noise_gain_policy": "Training real-noise draws use deterministic per-(seed,epoch,item) uniform gain in the configured dB range; validation/held-out items use a fixed deterministic per-window gain in the same range (fixed across folds).",
+  "synthetic_seed_policy": "Evaluation synthetic clips are generated deterministically from (seed, salt, item id) and fixed across folds; training synthetic draws vary deterministically by epoch/item id.",
+  "pools": {
+    "train": {
+      "total": 1711,
+      "real_bg": 941,
+      "synthetic": 770,
+      "by_kind": {
+        "real_bg": 941,
+        "white": 385,
+        "pink": 385
+      },
+      "real_windows": 941
+    },
+    "val": {
+      "total": 244,
+      "real_bg": 134,
+      "synthetic": 110,
+      "by_kind": {
+        "real_bg": 134,
+        "white": 55,
+        "pink": 55
+      },
+      "real_windows": 134
+    },
+    "eval": {
+      "total": 491,
+      "real_bg": 270,
+      "synthetic": 221,
+      "by_kind": {
+        "real_bg": 270,
+        "white": 111,
+        "pink": 110
+      },
+      "real_windows": 270
+    }
+  },
+  "seed": 42,
+  "smoke_test_runtime_pool_capped": true,
+  "smoke_test_runtime_note": "Full pools were built and validated; only small deterministic subsets are used at runtime in --smoke-test."
+}

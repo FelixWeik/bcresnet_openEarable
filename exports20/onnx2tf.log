@@ -1,0 +1,24 @@
+sort: 100%|██████████| 6/6 [00:00<00:00, 22.72it/s]
+flatbuffer_direct post-lowering [6/6] topological sort: 100%|██████████| 6/6 [00:00<00:00, 24.13it/s]
+
+flatbuffer_direct export:   0%|          | 0/3 [00:00<?, ?it/s]
+flatbuffer_direct export:   0%|          | 0/3 [00:00<?, ?it/s]
+flatbuffer_direct export:   0%|          | 0/3 [00:00<?, ?it/s, |]
+flatbuffer_direct export [1/3] tensor correspondence report:   0%|          | 0/3 [00:00<?, ?it/s, |]
+flatbuffer_direct export [1/3] tensor correspondence report:   0%|          | 0/3 [00:00<?, ?it/s]   
+flatbuffer_direct export [1/3] tensor correspondence report:  33%|███▎      | 1/3 [00:00<00:00, 113.26it/s]
+flatbuffer_direct export [1/3] tensor correspondence report:  33%|███▎      | 1/3 [00:00<00:00, 112.13it/s, |]
+flatbuffer_direct export [2/3] write float32 tflite:  33%|███▎      | 1/3 [00:00<00:00, 110.69it/s, |]        
+                                                                                                      
+
+flatbuffer_direct export [2/3] write float32 tflite:  33%|███▎      | 1/3 [00:00<00:00, 44.74it/s, |]
+flatbuffer_direct export [2/3] write float32 tflite:  33%|███▎      | 1/3 [00:00<00:00, 44.47it/s]   
+flatbuffer_direct export [2/3] write float32 tflite:  67%|██████▋   | 2/3 [00:00<00:00, 88.16it/s]
+flatbuffer_direct export [2/3] write float32 tflite:  67%|██████▋   | 2/3 [00:00<00:00, 87.97it/s, |]
+flatbuffer_direct export [3/3] write float16 tflite:  67%|██████▋   | 2/3 [00:00<00:00, 87.29it/s, |]
+                                                                                                     
+
+flatbuffer_direct export [3/3] write float16 tflite:  67%|██████▋   | 2/3 [00:00<00:00, 53.61it/s, |]
+flatbuffer_direct export [3/3] write float16 tflite:  67%|██████▋   | 2/3 [00:00<00:00, 53.43it/s]   
+flatbuffer_direct export [3/3] write float16 tflite: 100%|██████████| 3/3 [00:00<00:00, 79.64it/s]
+flatbuffer_direct export [3/3] write float16 tflite: 100%|██████████| 3/3 [00:00<00:00, 79.52it/s]

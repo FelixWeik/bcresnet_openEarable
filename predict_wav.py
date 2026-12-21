@@ -1,12 +1,22 @@
 #!/usr/bin/env python3
-"""Predict the top-3 command classes for a 3 s, 16 kHz mono WAV file.
+"""Predict top-3 classes for a 3 s, 16 kHz mono WAV file.
 
-Supports the exported ONNX model (default), the TFLite model, or a PyTorch
-checkpoint.  Applies a configurable softmax confidence threshold; if the top-1
-probability is below the threshold the clip is reported as uncertain/rejected.
+Supports the existing 19-class models and the new 20-class models (ONNX, TFLite,
+or PyTorch checkpoints), auto-detected from the label/logit count.
+
+Decision policy
+---------------
+* 19-class model: compute softmax over 19 logits; accept top-1 if its
+  probability >= threshold, otherwise report uncertain/rejected.
+* 20-class model: compute softmax over all 20 logits.  If argmax == 19
+  (``20_No_Command``) reject as silence/background/no-command regardless of
+  threshold.  Otherwise accept top-1 command only if its probability >= the
+  tuned threshold; otherwise reject as uncertain / ask to repeat.
+
+The model outputs raw logits; no softmax is inside the exported graphs.
 
 Example:
-    python predict_wav.py --wav path/to/audio.wav --threshold 0.6
+    python predict_wav.py --wav path/to/audio.wav --model exports20_v2/bcresnet20_v2.onnx
 """
 
 from __future__ import annotations
@@ -23,28 +33,60 @@ import torchaudio
 
 from custom_data import SR, TARGET_SAMPLES
 
+NO_COMMAND_INDEX = 19
+NO_COMMAND_LABEL = "20_No_Command"
 
-def load_labels(labels_path: Optional[Path], model_path: Optional[Path] = None) -> Dict[int, str]:
+
+def load_labels(
+    labels_path: Optional[Path],
+    model_path: Optional[Path] = None,
+    num_classes: Optional[int] = None,
+) -> Dict[int, str]:
     candidates = []
     if labels_path is not None:
         candidates.append(labels_path)
     if model_path is not None:
         candidates.append(model_path.parent / "labels.json")
-    candidates.append(Path("results/labels.json"))
+    candidates.extend(
+        [
+            Path("results20_v2/labels.json"),
+            Path("exports20_v2/labels.json"),
+            Path("results20/labels.json"),
+            Path("exports20/labels.json"),
+            Path("results/labels.json"),
+            Path("exports/labels.json"),
+        ]
+    )
+    fallback = None
     for p in candidates:
         if p and p.is_file():
-            with open(p, encoding="utf-8") as f:
-                raw = json.load(f)
-            if isinstance(raw, dict):
-                return {int(k): str(v) for k, v in raw.items()}
-            if isinstance(raw, list):
-                return {i: str(v) for i, v in enumerate(raw)}
+            try:
+                with open(p, encoding="utf-8") as f:
+                    raw = json.load(f)
+                if isinstance(raw, dict):
+                    labels = {int(k): str(v) for k, v in raw.items()}
+                elif isinstance(raw, list):
+                    labels = {i: str(v) for i, v in enumerate(raw)}
+                else:
+                    continue
+                if fallback is None:
+                    fallback = labels
+                if num_classes is None or len(labels) == num_classes:
+                    return labels
+            except Exception:
+                continue
+    if fallback is not None:
+        return fallback
     raise FileNotFoundError(
-        "labels.json not found; pass --labels or ensure exports/labels.json exists."
+        "labels.json not found; pass --labels or ensure exports20_v2/labels.json, exports20/labels.json or exports/labels.json exists."
     )
 
 
-def default_threshold(model_path: Optional[Path] = None, fallback: float = 0.5) -> float:
+def default_threshold(
+    model_path: Optional[Path] = None,
+    fallback: float = 0.5,
+    num_classes: Optional[int] = None,
+) -> float:
     candidates = []
     if model_path is not None:
         candidates.extend(
@@ -53,8 +95,29 @@ def default_threshold(model_path: Optional[Path] = None, fallback: float = 0.5) 
                 model_path.parent / "metrics.json",
             ]
         )
+    if num_classes == 20:
+        candidates.extend(
+            [
+                Path("exports20_v2/export_manifest.json"),
+                Path("exports20_v2/metrics.json"),
+                Path("results20_v2/metrics.json"),
+                Path("results20_v2/final_train_summary.json"),
+                Path("exports20/export_manifest.json"),
+                Path("exports20/metrics.json"),
+                Path("results20/metrics.json"),
+                Path("results20/final_train_summary.json"),
+            ]
+        )
     candidates.extend(
-        [Path("exports/export_manifest.json"), Path("exports/metrics.json"), Path("results/metrics.json")]
+        [
+            Path("exports20/export_manifest.json"),
+            Path("exports20/metrics.json"),
+            Path("results20/metrics.json"),
+            Path("results20/final_train_summary.json"),
+            Path("exports/export_manifest.json"),
+            Path("exports/metrics.json"),
+            Path("results/metrics.json"),
+        ]
     )
     for p in candidates:
         if p.is_file():
@@ -68,6 +131,9 @@ def default_threshold(model_path: Optional[Path] = None, fallback: float = 0.5) 
                 for key in ("recommended_threshold", "threshold"):
                     if key in obj and obj[key] is not None:
                         return float(obj[key])
+                if "best_val_score" in obj:
+                    # final_train_summary has no threshold; skip
+                    continue
             except Exception:
                 continue
     return fallback
@@ -120,18 +186,21 @@ def run_tflite(model_path: Path, audio: np.ndarray) -> np.ndarray:
     return np.asarray(interp.get_tensor(out["index"]), dtype=np.float32)
 
 
-def run_checkpoint(model_path: Path, audio: np.ndarray, labels_path: Optional[Path]) -> Tuple[np.ndarray, Optional[Dict[int, str]]]:
+def run_checkpoint(
+    model_path: Path, audio: np.ndarray, labels_path: Optional[Path]
+) -> Tuple[np.ndarray, Optional[Dict[int, str]]]:
     from bcresnet import BCResNets
     from custom_data import LogMelFeature
 
     ckpt = torch.load(str(model_path), map_location="cpu", weights_only=False)
     tau = float(ckpt.get("tau", 1.0))
-    num_classes = int(ckpt.get("num_classes", 19))
+    labels_list = ckpt.get("labels")
+    num_classes = int(ckpt.get("num_classes", len(labels_list) if labels_list else 19))
     model = BCResNets(int(round(tau * 8)), num_classes=num_classes).eval()
     model.load_state_dict(ckpt["model_state_dict"])
     labels = None
-    if "labels" in ckpt:
-        labels = {i: str(n) for i, n in enumerate(ckpt["labels"])}
+    if labels_list:
+        labels = {i: str(n) for i, n in enumerate(labels_list)}
     with torch.no_grad():
         x = torch.from_numpy(audio)
         feats = LogMelFeature()(x)
@@ -140,11 +209,22 @@ def run_checkpoint(model_path: Path, audio: np.ndarray, labels_path: Optional[Pa
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     p.add_argument("--wav", required=True, help="Path to a 16 kHz mono WAV (3 s expected)")
-    p.add_argument("--model", default="exports/bcresnet19.onnx", help=".onnx, .tflite, or .pt path")
+    p.add_argument(
+        "--model",
+        default="exports20_v2/bcresnet20_v2.onnx",
+        help=".onnx, .tflite, or .pt path (19-class and 20-class models supported)",
+    )
     p.add_argument("--labels", default=None, help="labels.json path (default: next to model)")
-    p.add_argument("--threshold", type=float, default=None, help="Confidence threshold (default: tuned value from manifest/metrics)")
+    p.add_argument(
+        "--threshold",
+        type=float,
+        default=None,
+        help="Confidence threshold (default: tuned value from manifest/metrics)",
+    )
     p.add_argument("--threshold-if-missing", type=float, default=0.5)
     p.add_argument("--json", action="store_true", help="Print JSON result")
     args = p.parse_args(argv)
@@ -164,62 +244,135 @@ def main(argv: Optional[List[str]] = None) -> int:
     elif suffix in (".tflite", ".lite"):
         logits = run_tflite(model_path, audio)
     elif suffix in (".pt", ".pth", ".ckpt"):
-        logits, ckpt_labels = run_checkpoint(model_path, audio, Path(args.labels) if args.labels else None)
+        logits, ckpt_labels = run_checkpoint(
+            model_path, audio, Path(args.labels) if args.labels else None
+        )
     else:
         raise ValueError(f"Unsupported model extension: {model_path.suffix}")
+
+    logits = np.asarray(logits, dtype=np.float64).reshape(-1)
+    num_classes = int(logits.shape[0])
+    is_20_class = num_classes == 20 and (
+        ckpt_labels is None or int(NO_COMMAND_INDEX) in ckpt_labels
+    )
 
     if ckpt_labels is not None and args.labels is None:
         labels = ckpt_labels
     else:
-        labels = load_labels(Path(args.labels) if args.labels else None, model_path if suffix != ".pt" else None)
+        labels = load_labels(
+            Path(args.labels) if args.labels else None,
+            model_path if suffix != ".pt" else None,
+            num_classes=num_classes,
+        )
         if ckpt_labels is not None:
             labels = ckpt_labels
 
     threshold = args.threshold
     if threshold is None:
-        threshold = default_threshold(model_path, fallback=args.threshold_if_missing)
+        threshold = default_threshold(
+            model_path, fallback=args.threshold_if_missing, num_classes=num_classes
+        )
 
-    logits = logits.reshape(-1)
     shifted = logits - logits.max()
     probs = np.exp(shifted) / np.exp(shifted).sum()
     top_k = np.argsort(-probs)[:3]
-    accepted = bool(probs[top_k[0]] >= threshold)
-    result = {
-        "wav": str(wav_path),
-        "model": str(model_path),
-        "threshold": float(threshold),
-        "top3": [
-            {
-                "index": int(i),
-                "command": labels.get(int(i), f"class_{i}"),
-                "probability": float(probs[i]),
-            }
-            for i in top_k
-        ],
-        "prediction": labels.get(int(top_k[0]), f"class_{top_k[0]}") if accepted else None,
-        "confidence": float(probs[top_k[0]]),
-        "accepted": accepted,
-        "decision": "accepted" if accepted else "uncertain (below threshold)",
-    }
+    top_idx = int(top_k[0])
+    top_conf = float(probs[top_idx])
+
+    top3 = [
+        {
+            "index": int(i),
+            "command": labels.get(int(i), f"class_{i}"),
+            "probability": float(probs[i]),
+        }
+        for i in top_k
+    ]
+
+    if is_20_class:
+        if top_idx == NO_COMMAND_INDEX:
+            accepted = False
+            decision = "rejected_no_command"
+            prediction = None
+            rejection_reason = "top-1 is class 19 (20_No_Command): silence/background/no-command"
+        elif top_conf >= threshold:
+            accepted = True
+            decision = "accepted"
+            prediction = labels.get(top_idx, f"class_{top_idx}")
+            rejection_reason = None
+        else:
+            accepted = False
+            decision = "uncertain_below_threshold"
+            prediction = None
+            rejection_reason = (
+                f"top-1 command confidence {top_conf:.4f} < threshold {threshold:.3f}; ask to repeat"
+            )
+        result = {
+            "wav": str(wav_path),
+            "model": str(model_path),
+            "num_classes": num_classes,
+            "threshold": float(threshold),
+            "top3": top3,
+            "top3_commands": top3,
+            "prediction": prediction,
+            "confidence": top_conf,
+            "accepted": accepted,
+            "decision": decision,
+            "rejection_reason": rejection_reason,
+            "no_command_rejected": top_idx == NO_COMMAND_INDEX,
+        }
+    else:
+        accepted = bool(top_conf >= threshold)
+        decision = "accepted" if accepted else "uncertain (below threshold)"
+        result = {
+            "wav": str(wav_path),
+            "model": str(model_path),
+            "num_classes": num_classes,
+            "threshold": float(threshold),
+            "top3": top3,
+            "top3_commands": top3,
+            "prediction": labels.get(top_idx, f"class_{top_idx}") if accepted else None,
+            "confidence": top_conf,
+            "accepted": accepted,
+            "decision": decision,
+            "rejection_reason": (
+                None
+                if accepted
+                else f"top-1 confidence {top_conf:.4f} < threshold {threshold:.3f}"
+            ),
+            "no_command_rejected": False,
+        }
 
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
     else:
         print(f"WAV: {wav_path}")
-        print(f"Model: {model_path}")
+        print(f"Model: {model_path} ({num_classes}-class)")
         print("Top-3:")
         for rank, item in enumerate(result["top3"], 1):
-            print(f"  {rank}. {item['command']} (idx {item['index']}): {item['probability']:.4f}")
+            status = ""
+            if is_20_class and item["index"] == NO_COMMAND_INDEX:
+                status = " [NO COMMAND / REJECT]"
+            elif item["index"] == top_idx:
+                status = " [accepted]" if accepted else " [below threshold]"
+            print(
+                f"  {rank}. {item['command']} (idx {item['index']}): "
+                f"{item['probability']:.4f}{status}"
+            )
         print(f"Threshold: {threshold:.3f}")
         if accepted:
             print(
                 f"Decision: ACCEPTED -> {result['prediction']} "
                 f"(confidence {result['confidence']:.4f})"
             )
+        elif is_20_class and result["decision"] == "rejected_no_command":
+            print(
+                "Decision: REJECTED -> 20_No_Command (silence/background/no-command, "
+                f"confidence {result['confidence']:.4f})"
+            )
         else:
             print(
                 f"Decision: UNCERTAIN / REJECTED (top-1 confidence "
-                f"{result['confidence']:.4f} < threshold {threshold:.3f})"
+                f"{result['confidence']:.4f} < threshold {threshold:.3f}; ask to repeat)"
             )
     return 0
 

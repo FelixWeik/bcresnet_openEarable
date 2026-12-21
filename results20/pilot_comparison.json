@@ -1,0 +1,84 @@
+{
+  "pilot_config": {
+    "fold_heldout_speaker": "c12zc",
+    "epochs": 20,
+    "batch_size": 32,
+    "lr": 0.02,
+    "optimizer": "adamw",
+    "weight_decay": 0.01,
+    "label_smoothing": 0.05,
+    "warmup_epochs": 2.0,
+    "bf16": true,
+    "seed": 42,
+    "train_command_samples": 1202,
+    "noise_split_salt": "kws20-noise-split-v1"
+  },
+  "fractions": {
+    "0.05": {
+      "results_dir": "results20/pilot_neg005",
+      "command_only_accuracy": 0.24427480916030533,
+      "command_only_macro_f1": 0.16039552339778193,
+      "negative_rejection_recall_raw": 0.9898167006109979,
+      "negative_far_raw": 0.010183299389002037,
+      "negative_rejection_recall_at_threshold": 1.0,
+      "negative_far_at_threshold": 0.0,
+      "negative_breakdown_raw": {
+        "pink": {
+          "rejection_recall": 1.0,
+          "far": 0.0
+        },
+        "real_bg": {
+          "rejection_recall": 0.9814814814814815,
+          "far": 0.018518518518518517
+        },
+        "white": {
+          "rejection_recall": 1.0,
+          "far": 0.0
+        }
+      },
+      "best_epoch": 18,
+      "best_val_score": 0.44662876927175443,
+      "per_command_recall_11_stop_movement": 0.0,
+      "effective_negative_fraction": 0.05,
+      "recommended_threshold": 0.23,
+      "thresholded_command_accuracy": 0.13740458015267176,
+      "thresholded_command_macro_f1": 0.1186549707602339
+    },
+    "0.1": {
+      "results_dir": "results20/pilot_neg010",
+      "command_only_accuracy": 0.2900763358778626,
+      "command_only_macro_f1": 0.19566924944348765,
+      "negative_rejection_recall_raw": 0.9979633401221996,
+      "negative_far_raw": 0.002036659877800407,
+      "negative_rejection_recall_at_threshold": 1.0,
+      "negative_far_at_threshold": 0.0,
+      "negative_breakdown_raw": {
+        "pink": {
+          "rejection_recall": 1.0,
+          "far": 0.0
+        },
+        "real_bg": {
+          "rejection_recall": 0.9962962962962963,
+          "far": 0.003703703703703704
+        },
+        "white": {
+          "rejection_recall": 1.0,
+          "far": 0.0
+        }
+      },
+      "best_epoch": 19,
+      "best_val_score": 0.5292195523774471,
+      "per_command_recall_11_stop_movement": 0.0,
+      "effective_negative_fraction": 0.1,
+      "recommended_threshold": 0.33,
+      "thresholded_command_accuracy": 0.13740458015267176,
+      "thresholded_command_macro_f1": 0.12754211732539905
+    }
+  },
+  "selection": {
+    "chosen_negative_fraction": 0.05,
+    "warm_start_used": false,
+    "rationale": "Both 20-epoch pilot runs showed no command-accuracy collapse and very high held-out negative rejection (98.98% / 99.80% raw; FAR 1.02% / 0.20%). The 0.10 run was marginally higher on command-only accuracy (29.0% vs 24.4%) and macro F1 (0.196 vs 0.160) at this early epoch, but the difference is small on one 131-sample fold and 0.10 also adds more optimizer steps per epoch. Following the anti-forgetting default and the instruction to default to 0.05 when results are close, 0.05 was selected for the full run. Warm-start from the 19-class checkpoint was therefore not needed (it remains available via --warm-start).",
+    "notes": "Pilot metrics are from a 20-epoch partial schedule; full LOSO uses 80 epochs and a 0.75 accepted-accuracy target threshold policy (recommended threshold 0.47)."
+  }
+}

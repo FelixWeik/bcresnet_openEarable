@@ -1,0 +1,13 @@
+{
+  "screen_method": "11 preserved 19-class LOSO fold models; window flagged only if >=min_agree models predict the same command and mean softmax probability >= min_avg_prob. This is a conservative command-phrase screen, not speech recognition/transcription.",
+  "num_models": 11,
+  "num_windows": 1345,
+  "min_agree": 9,
+  "min_avg_prob": 0.9,
+  "flagged_window_indices": [],
+  "flagged_count": 0,
+  "max_avg_command_prob": 0.643358051776886,
+  "median_avg_command_prob": 0.262296199798584,
+  "note": "No automatic screen can prove the absence of all spoken command phrases. The recording was treated as an environmental-noise recording; any quiet non-command background voices, if present, remain part of the real-background class.",
+  "applied": true
+}

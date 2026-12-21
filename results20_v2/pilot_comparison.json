@@ -1,0 +1,133 @@
+{
+  "pilot_config": {
+    "fold_heldout_speaker": "c12zc",
+    "epochs": 20,
+    "batch_size": 32,
+    "lr": 0.02,
+    "optimizer": "adamw",
+    "weight_decay": 0.01,
+    "label_smoothing": 0.05,
+    "warmup_epochs": 2.0,
+    "bf16": true,
+    "seed": 42,
+    "train_command_samples": 1187,
+    "noise_split_salt": "kws20-noise-split-v1",
+    "val_mode": "speaker",
+    "val_fraction": 0.1,
+    "val_split_salt": "kws19-val-v1",
+    "augmentation": {
+      "time_shift": 0.15,
+      "gain_min": 0.85,
+      "gain_max": 1.15,
+      "speed_min": 0.95,
+      "speed_max": 1.05,
+      "specaug_prob": 0.25,
+      "freq_mask_param": 2,
+      "time_mask_param": 10,
+      "freq_mask_num": 1,
+      "time_mask_num": 1,
+      "bg_aug_prob": 0.25,
+      "bg_aug_snr_min_db": 5.0,
+      "bg_aug_snr_max_db": 20.0,
+      "bg_aug_real_prob": 0.75,
+      "pitch_prob": 1.0,
+      "pitch_semitones_min": 0.0,
+      "pitch_semitones_max": 0.0,
+      "vtlp_prob": 0.0,
+      "vtlp_alpha_min": 0.9,
+      "vtlp_alpha_max": 1.1,
+      "rir_prob": 0.0,
+      "rir_dir": null,
+      "rir_real_prob": 0.75,
+      "rir_rt60_min": 0.1,
+      "rir_rt60_max": 0.8,
+      "rir_wet_min": 0.15,
+      "rir_wet_max": 0.5,
+      "eq_prob": 0.0,
+      "eq_tilt_min": -2.0,
+      "eq_tilt_max": 2.0,
+      "eq_highpass_min_hz": 50.0,
+      "eq_highpass_max_hz": 300.0,
+      "eq_lowpass_min_hz": 3200.0,
+      "eq_lowpass_max_hz": 7800.0,
+      "mixup_alpha": 0.0,
+      "mixup_prob": 1.0
+    }
+  },
+  "fractions": {
+    "0.05": {
+      "results_dir": "results20_v2/pilot_neg005",
+      "command_only_accuracy": 0.22137404580152673,
+      "command_only_macro_f1": 0.15259320550179276,
+      "negative_rejection_recall_raw": 0.9959266802443992,
+      "negative_far_raw": 0.004073319755600814,
+      "negative_rejection_recall_at_threshold": 1.0,
+      "negative_far_at_threshold": 0.0,
+      "negative_breakdown_raw": {
+        "pink": {
+          "rejection_recall": 1.0,
+          "far": 0.0
+        },
+        "real_bg": {
+          "rejection_recall": 0.9925925925925926,
+          "far": 0.007407407407407408
+        },
+        "white": {
+          "rejection_recall": 1.0,
+          "far": 0.0
+        }
+      },
+      "best_epoch": 17,
+      "best_val_score": 0.4328427165045954,
+      "per_command_recall_11_stop_movement": 0.0,
+      "effective_negative_fraction": 0.049639711769415534,
+      "recommended_threshold": 0.21,
+      "thresholded_command_accuracy": 0.1297709923664122,
+      "thresholded_command_macro_f1": 0.10906432748538013,
+      "val_mode": "speaker",
+      "val_speakers": [
+        "i08uu"
+      ]
+    },
+    "0.1": {
+      "results_dir": "results20_v2/pilot_neg010",
+      "command_only_accuracy": 0.20610687022900764,
+      "command_only_macro_f1": 0.13284860993839323,
+      "negative_rejection_recall_raw": 1.0,
+      "negative_far_raw": 0.0,
+      "negative_rejection_recall_at_threshold": 1.0,
+      "negative_far_at_threshold": 0.0,
+      "negative_breakdown_raw": {
+        "pink": {
+          "rejection_recall": 1.0,
+          "far": 0.0
+        },
+        "real_bg": {
+          "rejection_recall": 1.0,
+          "far": 0.0
+        },
+        "white": {
+          "rejection_recall": 1.0,
+          "far": 0.0
+        }
+      },
+      "best_epoch": 17,
+      "best_val_score": 0.387622684569491,
+      "per_command_recall_11_stop_movement": 0.0,
+      "effective_negative_fraction": 0.10007581501137225,
+      "recommended_threshold": 0.17,
+      "thresholded_command_accuracy": 0.10687022900763359,
+      "thresholded_command_macro_f1": 0.10400053163211058,
+      "val_mode": "speaker",
+      "val_speakers": [
+        "i08uu"
+      ]
+    }
+  },
+  "selection": {
+    "chosen_negative_fraction": 0.05,
+    "warm_start_used": false,
+    "rationale": "Both 20-epoch pilots with the new speaker-grouped validation protocol showed no command-accuracy collapse and very high held-out negative rejection (99.59% / 100.00% raw; FAR 0.41% / 0.00%). The 0.05 run was higher on command-only accuracy (22.14% vs 20.61%) and macro F1 (0.1526 vs 0.1328) on this 131-sample fold while still rejecting 489/491 held-out negatives. Following the default-to-0.05 rule when results are close, 0.05 was selected for the full LOSO run. Warm-start from the 19-class checkpoint was not needed (available via --warm-start).",
+    "notes": "Pilot metrics are from a 20-epoch partial schedule; full LOSO uses 80 epochs, speaker-disjoint validation, the legacy/default augmentation defaults (the extended augmentation switches remain disabled by default), and the baseline-style threshold policy. Two exploratory full-schedule diagnostics with extended augmentations (README example strong stack and a moderate stack) underfit/underperformed on this same fold and are preserved under results20_v2/diagnostics/; they were not selected."
+  }
+}

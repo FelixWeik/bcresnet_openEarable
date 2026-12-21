@@ -1,0 +1,54 @@
+Loading and validating command dataset...
+Dataset OK: 1450 files, 19 command classes, 11 speakers: ['a10og', 'c12zc', 'e06ar', 'i08uu', 'l04ac', 'l11it', 'o08ea', 'r09aa', 'r10uo', 'u07ua', 'v01na']
+Labels (19 sorted command folders -> 0..18, plus class 19):
+   0: 01_Trigger photo
+   1: 02_Autofocus
+   2: 03_Move right
+   3: 04_Move left
+   4: 05_Move forward
+   5: 06_Move backward
+   6: 07_Zoom in
+   7: 08_Zoom out
+   8: 09_Focus in
+   9: 10_Focus out
+  10: 11_Stop movement
+  11: 12_Reduce illumination
+  12: 13_Increase illumination
+  13: 14_Illumination on
+  14: 15_Illumination off
+  15: 16_Fluorescence on
+  16: 17_Fluorescence off
+  17: 18_Video on
+  18: 19_Video off
+  19: 20_No_Command
+Preparing/loading cached background-noise windows...
+Negative pools: train=1711 (real=941, synth=770), val=244 (real=134, synth=110), eval=491 (real=270, synth=221); disjoint=True
+Fold(s) to run: ['c12zc']
+
+=== Fold 2/11: held-out speaker c12zc ===
+train=1187 commands (9 speakers), val=132 commands (val speakers=['i08uu'], mode=speaker), heldout=131 commands + 491 negative eval items
+[c12zc] train samples/epoch=1319 (1187 commands + 132 negatives; effective negative fraction=0.1001)
+[c12zc] epoch 1/20 train_loss=2.9304 train_acc=0.1069 val_loss=1.6431 val_cmd_acc=0.0000 val_cmd_f1=0.0000 val_neg_rej=1.0000 val_score=0.3000 (7.5s)
+[c12zc] epoch 2/20 train_loss=2.8804 train_acc=0.1365 val_loss=1.9047 val_cmd_acc=0.0606 val_cmd_f1=0.0061 val_neg_rej=0.7418 val_score=0.2486 (7.2s)
+[c12zc] epoch 3/20 train_loss=2.8269 train_acc=0.1259 val_loss=1.5956 val_cmd_acc=0.0455 val_cmd_f1=0.0120 val_neg_rej=0.9221 val_score=0.2984 (7.4s)
+[c12zc] epoch 4/20 train_loss=2.7995 train_acc=0.1509 val_loss=1.9294 val_cmd_acc=0.0530 val_cmd_f1=0.0101 val_neg_rej=0.8730 val_score=0.2861 (7.4s)
+[c12zc] epoch 5/20 train_loss=2.7680 train_acc=0.1607 val_loss=2.1471 val_cmd_acc=0.0606 val_cmd_f1=0.0061 val_neg_rej=0.8607 val_score=0.2843 (7.5s)
+[c12zc] epoch 6/20 train_loss=2.7533 train_acc=0.1554 val_loss=1.3898 val_cmd_acc=0.0682 val_cmd_f1=0.0165 val_neg_rej=0.9672 val_score=0.3224 (7.4s)
+[c12zc] epoch 7/20 train_loss=2.7264 train_acc=0.1721 val_loss=1.6079 val_cmd_acc=0.1136 val_cmd_f1=0.0450 val_neg_rej=0.8934 val_score=0.3270 (7.4s)
+[c12zc] epoch 8/20 train_loss=2.6997 train_acc=0.1865 val_loss=1.2056 val_cmd_acc=0.0833 val_cmd_f1=0.0323 val_neg_rej=0.9795 val_score=0.3369 (7.4s)
+[c12zc] epoch 9/20 train_loss=2.6333 train_acc=0.2062 val_loss=1.1611 val_cmd_acc=0.1061 val_cmd_f1=0.0525 val_neg_rej=0.9795 val_score=0.3520 (7.3s)
+[c12zc] epoch 10/20 train_loss=2.6160 train_acc=0.1956 val_loss=1.1372 val_cmd_acc=0.1515 val_cmd_f1=0.0735 val_neg_rej=0.9877 val_score=0.3790 (7.3s)
+[c12zc] epoch 11/20 train_loss=2.6103 train_acc=0.2085 val_loss=1.1214 val_cmd_acc=0.1212 val_cmd_f1=0.0512 val_neg_rej=0.9959 val_score=0.3626 (7.3s)
+[c12zc] epoch 12/20 train_loss=2.5617 train_acc=0.2252 val_loss=1.0457 val_cmd_acc=0.1439 val_cmd_f1=0.0779 val_neg_rej=1.0000 val_score=0.3810 (7.3s)
+[c12zc] epoch 13/20 train_loss=2.5185 train_acc=0.2259 val_loss=1.0450 val_cmd_acc=0.1364 val_cmd_f1=0.0613 val_neg_rej=1.0000 val_score=0.3730 (7.5s)
+[c12zc] epoch 14/20 train_loss=2.5085 train_acc=0.2335 val_loss=1.1084 val_cmd_acc=0.1515 val_cmd_f1=0.0760 val_neg_rej=0.9836 val_score=0.3785 (7.5s)
+[c12zc] epoch 15/20 train_loss=2.4626 train_acc=0.2328 val_loss=1.0607 val_cmd_acc=0.1288 val_cmd_f1=0.0508 val_neg_rej=1.0000 val_score=0.3668 (7.5s)
+[c12zc] epoch 16/20 train_loss=2.4618 train_acc=0.2403 val_loss=1.0507 val_cmd_acc=0.1364 val_cmd_f1=0.0666 val_neg_rej=1.0000 val_score=0.3745 (7.2s)
+[c12zc] epoch 17/20 train_loss=2.4506 train_acc=0.2540 val_loss=1.0847 val_cmd_acc=0.1667 val_cmd_f1=0.0781 val_neg_rej=0.9918 val_score=0.3876 (7.4s)
+[c12zc] epoch 18/20 train_loss=2.4217 train_acc=0.2434 val_loss=1.0518 val_cmd_acc=0.1439 val_cmd_f1=0.0605 val_neg_rej=0.9918 val_score=0.3733 (7.4s)
+[c12zc] epoch 19/20 train_loss=2.3980 train_acc=0.2494 val_loss=1.0355 val_cmd_acc=0.1591 val_cmd_f1=0.0766 val_neg_rej=0.9918 val_score=0.3841 (7.2s)
+[c12zc] epoch 20/20 train_loss=2.3921 train_acc=0.2585 val_loss=1.0454 val_cmd_acc=0.1439 val_cmd_f1=0.0686 val_neg_rej=0.9918 val_score=0.3757 (7.2s)
+[c12zc] held-out speaker c12zc: command_acc=0.2061 command_macro_f1=0.1328 neg_rejection=1.0000 n_cmd=131 n_neg=491
+
+Evaluation complete over 1 fold(s): 20-class acc=0.8328, 20-class macro_f1=0.1762, command-only acc=0.2061, command-only macro_f1=0.1328, neg rejection(raw)=1.0000, threshold=0.17
+Artifacts saved under results20_v2/pilot_neg010/

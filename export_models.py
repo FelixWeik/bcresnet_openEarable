@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Export a trained BC-ResNet-19 checkpoint to ONNX and TFLite float32.
+"""Export a trained BC-ResNet checkpoint (19 or 20 classes) to ONNX/TFLite float32.
 
-The exported model embeds the complete log-mel frontend:
+For the new 20-class model the exported graph embeds the complete log-mel
+frontend:
 
     input  float32 [1, 1, 48000]  normalized PCM16 (int16 / 32768.0)
-    output float32 [1, 19]        raw logits
+    output float32 [1, 20]        raw logits (indices 0..18 commands, 19 No_Command)
+
+The legacy 19-class exports in ``exports/`` are preserved untouched.  Default
+paths for this script target the 20-class artifacts in ``exports20/``.
 
 Steps:
   1. Verify the fixed-op log-mel frontend against utils.LogMel.
@@ -13,8 +17,12 @@ Steps:
   4. Convert ONNX -> TFLite float32 with onnx2tf and verify with LiteRT/TFLite.
   5. Write labels.json, export_manifest.json and copy evaluation artifacts.
 
+Verification uses deterministic held-out command WAVs plus deterministic
+held-out negative/noise clips (real background + synthetic) from the fixed
+held-out evaluation pool.
+
 Example:
-    python export_models.py --checkpoint checkpoints/final_all.pt --results-dir results
+    python export_models.py --checkpoint checkpoints20/final_all.pt --results-dir results20
 """
 
 from __future__ import annotations
@@ -37,6 +45,7 @@ import torch.nn.functional as F
 
 from bcresnet import BCResNets
 from custom_data import (
+    NO_COMMAND_LABEL,
     SR,
     TARGET_SAMPLES,
     AugmentConfig,
@@ -47,6 +56,14 @@ from custom_data import (
 )
 from export_frontend import ExportLogMel, reference_log_mel, verify_export_frontend
 from export_wrapper import ExportKWSModel, build_export_model, verify_export_model
+from negative_data import (
+    DEFAULT_CACHE_DIR,
+    DEFAULT_SPLIT_SALT,
+    DEFAULT_SYNTHETIC_RMS_LEVELS_DB,
+    NegativeItem,
+    build_negative_pools,
+    prepare_background_cache,
+)
 
 
 def key_to_tensor_paths(model_path: Path) -> Dict[str, str]:
@@ -66,20 +83,28 @@ def load_checkpoint(path: Path):
 
 
 def select_verification_samples(
-    samples: Sequence[Sample], args: argparse.Namespace
+    samples: Sequence[Sample],
+    args: argparse.Namespace,
+    heldout_speakers: Optional[Sequence[str]] = None,
 ) -> List[Sample]:
     """Pick deterministic held-out verification WAVs.
 
-    For the final all-speaker model we use samples in the deterministic
-    validation bucket (same hash salt as training), which are excluded from the
-    training split and therefore genuinely held out.
+    When the results directory records a speaker-disjoint validation split
+    (the default for new runs), commands from those validation speakers were
+    excluded from final all-speaker training and are used first.  Otherwise
+    fall back to the deterministic sample-hash validation bucket.
     """
-    _, val_samples = deterministic_split_by_hash(samples, args.verify_val_fraction)
-    pool = val_samples if val_samples else list(samples)
+    pool: List[Sample] = []
+    if heldout_speakers:
+        heldout_set = set(heldout_speakers)
+        pool = [s for s in samples if s.speaker in heldout_set]
     if args.verify_speaker:
         pool = [s for s in pool if s.speaker == args.verify_speaker] or [
             s for s in samples if s.speaker == args.verify_speaker
         ]
+    if not pool:
+        _, val_samples = deterministic_split_by_hash(samples, args.verify_val_fraction)
+        pool = val_samples if val_samples else list(samples)
     if not pool:
         pool = list(samples)
     n = min(args.verify_samples, len(pool))
@@ -102,6 +127,46 @@ def select_verification_samples(
 def load_audio_batch(samples: Sequence[Sample]) -> torch.Tensor:
     waves = [load_wav_pcm16(s.path) for s in samples]
     return torch.stack(waves, dim=0).unsqueeze(1)  # [N,1,48000]
+
+
+def select_verification_negatives(
+    args: argparse.Namespace, num_samples: int
+) -> Tuple[List[NegativeItem], torch.Tensor]:
+    """Deterministic held-out negative clips (real background + synthetic)."""
+    if num_samples <= 0:
+        return [], torch.empty(0, 1, TARGET_SAMPLES)
+    prepare_background_cache(args.noise_cache, args.bg_source)
+    pools = build_negative_pools(
+        cache_dir=args.noise_cache,
+        salt=args.noise_split_salt,
+        split_fractions=(0.70, 0.10, 0.20),
+        real_mix_fraction=args.negative_real_fraction,
+        synthetic_types=[s.strip() for s in args.synthetic_types.split(",") if s.strip()],
+        synthetic_rms_levels_db=[float(v) for v in args.synthetic_rms_levels_db.split(",") if v.strip()],
+        seed=args.seed,
+        gain_min_db=args.real_noise_gain_min_db,
+        gain_max_db=args.real_noise_gain_max_db,
+    )
+    pool = list(pools.eval)
+    # Select deterministically, balanced real/synthetic.
+    real = [it for it in pool if it.source == "real_bg"]
+    synth = [it for it in pool if it.source == "synthetic"]
+    n_real = min(len(real), max(1, num_samples // 2))
+    n_synth = min(len(synth), max(1, num_samples - n_real))
+    n_real = min(len(real), max(1, num_samples - n_synth))
+
+    def pick(lst, n):
+        if n <= 0:
+            return []
+        if n >= len(lst):
+            return list(lst)
+        idxs = np.linspace(0, len(lst) - 1, n).round().astype(int)
+        return [lst[int(i)] for i in dict.fromkeys(idxs.tolist())]
+
+    items = pick(real, n_real) + pick(synth, n_synth)
+    waves = [pools.waveform(it, epoch=0, training=False) for it in items]
+    batch = torch.stack(waves, dim=0).unsqueeze(1) if waves else torch.empty(0, 1, TARGET_SAMPLES)
+    return items, batch
 
 
 def run_onnx_samples(
@@ -200,18 +265,28 @@ def convert_onnx_to_tflite(
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--checkpoint", default="checkpoints/final_all.pt")
-    p.add_argument("--output-dir", default="exports")
-    p.add_argument("--results-dir", default="results")
+    p.add_argument("--checkpoint", default="checkpoints20/final_all.pt")
+    p.add_argument("--output-dir", default="exports20")
+    p.add_argument("--results-dir", default="results20")
     p.add_argument("--data-dir", default="data/Snippets_3s_16k")
     p.add_argument("--opset", type=int, default=17)
     p.add_argument("--verify-samples", type=int, default=48)
+    p.add_argument("--verify-negatives", type=int, default=16)
     p.add_argument("--verify-val-fraction", type=float, default=0.10)
     p.add_argument("--verify-speaker", default=None)
     p.add_argument("--threshold", type=float, default=None, help="Override recommended threshold")
     p.add_argument("--skip-tflite", action="store_true")
-    p.add_argument("--tflite-name", default="bcresnet19.tflite")
-    p.add_argument("--onnx-name", default="bcresnet19.onnx")
+    p.add_argument("--tflite-name", default="bcresnet20.tflite")
+    p.add_argument("--onnx-name", default="bcresnet20.onnx")
+    p.add_argument("--noise-cache", default=DEFAULT_CACHE_DIR)
+    p.add_argument("--bg-source", default="data/NeuroOP_Geräusche_echt_241111.m4a")
+    p.add_argument("--noise-split-salt", default=DEFAULT_SPLIT_SALT)
+    p.add_argument("--negative-real-fraction", type=float, default=0.55)
+    p.add_argument("--synthetic-types", default="white,pink")
+    p.add_argument("--synthetic-rms-levels-db", default=",".join(str(v) for v in DEFAULT_SYNTHETIC_RMS_LEVELS_DB))
+    p.add_argument("--real-noise-gain-min-db", type=float, default=-30.0)
+    p.add_argument("--real-noise-gain-max-db", type=float, default=0.0)
+    p.add_argument("--seed", type=int, default=42)
     args = p.parse_args(argv)
 
     ckpt_path = Path(args.checkpoint)
@@ -225,10 +300,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     # Verify class ordering against dataset folders
     dataset_labels, samples = discover_samples(args.data_dir)
-    if list(labels) != dataset_labels:
+    expected_labels = list(dataset_labels)
+    if len(labels) == 20:
+        expected_labels = expected_labels + [NO_COMMAND_LABEL]
+    if list(labels) != expected_labels:
         raise ValueError(
-            f"Checkpoint labels do not match sorted dataset folders.\n"
-            f"checkpoint={labels}\ndataset={dataset_labels}"
+            f"Checkpoint labels do not match expected sorted labels.\n"
+            f"checkpoint={labels}\nexpected={expected_labels}"
         )
 
     # Save labels.json (index string -> command name)
@@ -240,10 +318,46 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     export_model = build_export_model(raw_model).eval()
     print("Prepared export wrapper (BN folded, SubSpectralNorm lowered, fixed-op log-mel).")
 
-    # Verification samples: deterministic validation bucket (not used for training)
-    verify_samples = select_verification_samples(samples, args)
-    print(f"Verification WAVs: {len(verify_samples)} (deterministic held-out bucket)")
-    audio_batch = load_audio_batch(verify_samples)
+    # Verification samples: use the final model's speaker-disjoint validation
+    # speakers when available, otherwise the deterministic sample-hash bucket.
+    heldout_verify_speakers: List[str] = []
+    final_summary = None
+    summary_path = results_dir / "final_train_summary.json"
+    if summary_path.is_file():
+        try:
+            with open(summary_path, encoding="utf-8") as f:
+                final_summary = json.load(f)
+            if final_summary.get("val_mode") == "speaker":
+                heldout_verify_speakers = list(final_summary.get("val_speakers") or [])
+        except Exception:
+            final_summary = None
+    verify_samples = select_verification_samples(
+        samples, args, heldout_speakers=heldout_verify_speakers
+    )
+    verify_command_batch = load_audio_batch(verify_samples)
+    verify_neg_items: List[NegativeItem] = []
+    verify_neg_batch = torch.empty(0, 1, TARGET_SAMPLES)
+    if len(labels) == 20:
+        verify_neg_items, verify_neg_batch = select_verification_negatives(
+            args, args.verify_negatives
+        )
+    elif args.verify_negatives > 0 and Path(args.noise_cache).is_dir():
+        try:
+            verify_neg_items, verify_neg_batch = select_verification_negatives(
+                args, args.verify_negatives
+            )
+        except Exception as exc:
+            print(f"[warn] no negative verification for 19-class checkpoint: {exc}")
+    if verify_neg_batch.shape[0] > 0:
+        audio_batch = torch.cat([verify_command_batch, verify_neg_batch], dim=0)
+    else:
+        audio_batch = verify_command_batch
+    print(
+        f"Verification samples: {len(verify_samples)} held-out command WAVs + "
+        f"{len(verify_neg_items)} held-out negative clips "
+        f"({sum(1 for it in verify_neg_items if it.source == 'real_bg')} real_bg, "
+        f"{sum(1 for it in verify_neg_items if it.source == 'synthetic')} synthetic)"
+    )
 
     # 1) Frontend parity vs utils.LogMel
     print("Verifying log-mel frontend against utils.LogMel ...")
@@ -376,7 +490,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     # 5) Copy evaluation artifacts & assemble manifest
     copied = {}
-    for name in ("metrics.json", "confusion_matrix.csv", "confusion_matrix.png"):
+    for name in (
+        "metrics.json",
+        "confusion_matrix.csv",
+        "confusion_matrix.png",
+        "confusion_matrix_commands.csv",
+        "confusion_matrix_commands.png",
+    ):
         src = results_dir / name
         if src.is_file():
             dst = out_dir / name
@@ -396,11 +516,34 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     threshold_source = "cli --threshold"
     if recommended_threshold is None and metrics is not None:
         recommended_threshold = metrics.get("recommended_threshold")
-        threshold_source = "results/metrics.json (LOSO out-of-fold tuning)"
+        threshold_source = f"{results_dir}/metrics.json (LOSO out-of-fold tuning)"
     if recommended_threshold is None:
         recommended_threshold = 0.5
         threshold_source = "fallback default (no metrics.json found)"
 
+    negative_pool_summary = None
+    neg_meta_path = results_dir / "negative_pool.json"
+    if neg_meta_path.is_file():
+        try:
+            with open(neg_meta_path, encoding="utf-8") as f:
+                negative_pool_summary = json.load(f)
+        except Exception:
+            negative_pool_summary = None
+
+    is_20 = len(labels) == 20
+    if is_20:
+        threshold_behavior = (
+            "Compute softmax over all 20 logits. If argmax == 19 (20_No_Command), reject as "
+            "silence/background/no-command regardless of threshold. Otherwise accept the top-1 "
+            "command only if its probability >= threshold; otherwise reject as uncertain / ask "
+            "to repeat (never dispatch an action). No OOV speech corpus exists: unknown speech "
+            "rejection relies on this confidence threshold, not on OOV training data."
+        )
+    else:
+        threshold_behavior = (
+            "Compute softmax over the 19 logits. Accept top-1 if max probability >= threshold; "
+            "otherwise report the clip as uncertain/retry (do not trigger a command)."
+        )
     manifest = {
         "model": {
             "name": f"BCResNet-{tau} (BCResNets base_c={int(round(tau * 8))})",
@@ -413,7 +556,27 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "trained_speakers": payload.get("trained_speakers"),
                 "best_epoch": payload.get("best_epoch"),
                 "best_val_acc": payload.get("best_val_acc"),
+                "best_selection_score": payload.get("best_selection_score"),
+                "val_mode": payload.get("val_mode"),
+                "negative_fraction": payload.get("negative_fraction"),
+                "warm_start_used": payload.get("warm_start_used"),
             },
+        },
+        "validation_protocol": {
+            "final_training_summary": (
+                {
+                    "val_mode": final_summary.get("val_mode"),
+                    "val_speakers": final_summary.get("val_speakers"),
+                    "best_epoch": final_summary.get("best_epoch"),
+                    "best_val_acc": final_summary.get("best_val_acc"),
+                    "best_val_score": final_summary.get("best_val_score"),
+                }
+                if final_summary is not None
+                else None
+            ),
+            "loso_metrics_config": (
+                metrics.get("config") if metrics is not None else None
+            ),
         },
         "created_utc": _dt.datetime.now(_dt.timezone.utc).isoformat(),
         "labels_file": "labels.json",
@@ -433,6 +596,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "dtype": "float32",
             "activation": "raw logits; apply softmax for class probabilities",
         },
+        "class_semantics": {
+            "num_classes": len(labels),
+            "commands": "indices 0..18 are the 19 German command labels in sorted folder order",
+            "no_command": (
+                "index 19 = 20_No_Command (silence/background noise/no-command)"
+                if is_20
+                else None
+            ),
+            "oov_speech_note": (
+                "No separate out-of-vocabulary speech corpus is available. The model was not trained "
+                "on OOV speech; unknown speech rejection relies on the confidence threshold."
+                if is_20
+                else None
+            ),
+        },
         "mel_parameters": {
             "sample_rate": SR,
             "n_fft": 512,
@@ -451,10 +629,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "embedded": True,
         },
         "verification_samples": {
-            "count": len(verify_samples),
-            "selection": "deterministic validation hash bucket (not used for training)",
+            "count": int(audio_batch.shape[0]),
+            "command_count": len(verify_samples),
+            "negative_count": len(verify_neg_items),
+            "selection": (
+                (
+                    f"deterministic command WAVs from speaker-disjoint final-validation speakers "
+                    f"{heldout_verify_speakers} (excluded from final training) plus "
+                    if heldout_verify_speakers
+                    else "deterministic validation hash bucket command WAVs (not used for training) plus "
+                )
+                + "deterministic held-out real/synthetic negative clips from the fixed evaluation pool"
+            ),
+            "heldout_verification_speakers": heldout_verify_speakers,
             "relative_paths": [s.relative_path for s in verify_samples],
+            "negative_ids": [it.id for it in verify_neg_items],
+            "negative_kinds": [it.kind for it in verify_neg_items],
         },
+        "negative_data": negative_pool_summary,
         "frontend_parity_vs_utils_LogMel": frontend_parity,
         "export_wrapper_parity_vs_pytorch": wrapper_parity,
         "onnx": {
@@ -471,10 +663,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "confidence_threshold": {
             "recommended": float(recommended_threshold),
             "source": threshold_source,
-            "behavior": (
-                "Compute softmax over the 19 logits. Accept top-1 if max probability >= threshold; "
-                "otherwise report the clip as uncertain/retry (do not trigger a command)."
-            ),
+            "behavior": threshold_behavior,
         },
         "copied_evaluation_artifacts": copied,
         "loso_metrics_summary": (
@@ -482,8 +671,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "evaluation": metrics.get("evaluation"),
                 "speakers_included": metrics.get("speakers_included"),
                 "num_samples_evaluated": metrics.get("num_samples_evaluated"),
+                "num_command_samples_evaluated": metrics.get("num_command_samples_evaluated"),
+                "num_negative_samples_evaluated": metrics.get("num_negative_samples_evaluated"),
                 "overall_accuracy": metrics.get("overall_accuracy"),
                 "macro_f1": metrics.get("macro_avg", {}).get("f1"),
+                "command_only_accuracy": metrics.get("command_only_metrics", {}).get("accuracy"),
+                "command_only_macro_f1": metrics.get("command_only_metrics", {}).get("macro_avg", {}).get("f1"),
+                "negative_rejection_recall_raw": metrics.get("negative_metrics_raw_argmax", {}).get("all", {}).get("rejection_recall"),
+                "negative_far_raw": metrics.get("negative_metrics_raw_argmax", {}).get("all", {}).get("far"),
+                "negative_rejection_recall_at_threshold": metrics.get("negative_metrics_at_threshold", {}).get("all", {}).get("rejection_recall"),
+                "negative_far_at_threshold": metrics.get("negative_metrics_at_threshold", {}).get("all", {}).get("far"),
                 "recommended_threshold": metrics.get("recommended_threshold"),
             }
             if metrics is not None

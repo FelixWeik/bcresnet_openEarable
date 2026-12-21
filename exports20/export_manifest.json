@@ -1,0 +1,414 @@
+{
+  "model": {
+    "name": "BCResNet-1.0 (BCResNets base_c=8)",
+    "num_classes": 20,
+    "tau": 1.0,
+    "base_c": 8,
+    "checkpoint": "checkpoints20/final_all.pt",
+    "checkpoint_metadata": {
+      "heldout_speaker": null,
+      "trained_speakers": [
+        "a10og",
+        "c12zc",
+        "e06ar",
+        "i08uu",
+        "l04ac",
+        "l11it",
+        "o08ea",
+        "r09aa",
+        "r10uo",
+        "u07ua",
+        "v01na"
+      ],
+      "best_epoch": 76,
+      "best_val_acc": 0.8015873015873016
+    }
+  },
+  "created_utc": "2026-12-19T13:46:58.724516+00:00",
+  "labels_file": "labels.json",
+  "labels": {
+    "0": "01_Trigger photo",
+    "1": "02_Autofocus",
+    "2": "03_Move right",
+    "3": "04_Move left",
+    "4": "05_Move forward",
+    "5": "06_Move backward",
+    "6": "07_Zoom in",
+    "7": "08_Zoom out",
+    "8": "09_Focus in",
+    "9": "10_Focus out",
+    "10": "11_Stop movement",
+    "11": "12_Reduce illumination",
+    "12": "13_Increase illumination",
+    "13": "14_Illumination on",
+    "14": "15_Illumination off",
+    "15": "16_Fluorescence on",
+    "16": "17_Fluorescence off",
+    "17": "18_Video on",
+    "18": "19_Video off",
+    "19": "20_No_Command"
+  },
+  "input": {
+    "name": "audio",
+    "shape": [
+      1,
+      1,
+      48000
+    ],
+    "dtype": "float32",
+    "sample_rate": 16000,
+    "channels": 1,
+    "duration_s": 3.0,
+    "format": "mono PCM16 normalized by dividing by 32768.0, shape [1,1,48000]"
+  },
+  "output": {
+    "name": "logits",
+    "shape": [
+      1,
+      20
+    ],
+    "dtype": "float32",
+    "activation": "raw logits; apply softmax for class probabilities"
+  },
+  "class_semantics": {
+    "num_classes": 20,
+    "commands": "indices 0..18 are the 19 German command labels in sorted folder order",
+    "no_command": "index 19 = 20_No_Command (silence/background noise/no-command)",
+    "oov_speech_note": "No separate out-of-vocabulary speech corpus is available. The model was not trained on OOV speech; unknown speech rejection relies on the confidence threshold."
+  },
+  "mel_parameters": {
+    "sample_rate": 16000,
+    "n_fft": 512,
+    "win_length": 480,
+    "hop_length": 160,
+    "n_mels": 40,
+    "power": 2.0,
+    "window": "hann (periodic)",
+    "center": true,
+    "pad_mode": "reflect",
+    "mel_scale": "htk",
+    "f_min": 0.0,
+    "f_max": 8000.0,
+    "log_eps": 1e-06,
+    "output_shape": [
+      1,
+      1,
+      40,
+      301
+    ],
+    "embedded": true
+  },
+  "verification_samples": {
+    "count": 64,
+    "command_count": 48,
+    "negative_count": 16,
+    "selection": "deterministic validation hash bucket command WAVs (not used for training) plus deterministic held-out real/synthetic negative clips from the fixed evaluation pool",
+    "relative_paths": [
+      "01_Trigger photo/Bild aufnehmen/a10og.wav",
+      "01_Trigger photo/Foto/r09aa.wav",
+      "02_Autofocus/Autofokus/e06ar.wav",
+      "02_Autofocus/automatisch fokussieren/u07ua.wav",
+      "03_Move right/nach rechts bewegen/v01na.wav",
+      "03_Move right/nach rechts/i08uu.wav",
+      "04_Move left/Links/u07ua.wav",
+      "04_Move left/bewegen nach links/r10uo.wav",
+      "04_Move left/nach links bewegen/o08ea.wav",
+      "05_Move forward/Vor/a10og.wav",
+      "05_Move forward/nach vorne/v01na.wav",
+      "05_Move forward/vor fahren/r09aa.wav",
+      "06_Move backward/bewegen nach hinten/u07ua.wav",
+      "06_Move backward/nach hinten fahren/l04ac.wav",
+      "06_Move backward/nach hinten/l11it.wav",
+      "07_Zoom in/Zoom rein/r10uo.wav",
+      "07_Zoom in/stärker vergrößern/r10uo.wav",
+      "07_Zoom in/vergrößern/r10uo.wav",
+      "08_Zoom out/zoomen raus/a10og.wav",
+      "09_Focus in/Fokus weit/r10uo.wav",
+      "09_Focus in/weit stellen/e06ar.wav",
+      "10_Focus out/Fokus näher stellen/a10og.wav",
+      "11_Stop movement/Aktion Stop/v01na.wav",
+      "11_Stop movement/Stop Aktion/u07ua.wav",
+      "12_Reduce illumination/Licht dimmen/r09aa.wav",
+      "12_Reduce illumination/Licht dunkler/l04ac.wav",
+      "12_Reduce illumination/Licht reduzieren/r09aa.wav",
+      "12_Reduce illumination/dunkler machen/r09aa.wav",
+      "13_Increase illumination/Heller/u07ua.wav",
+      "13_Increase illumination/mehr Beleuchtung/u07ua.wav",
+      "14_Illumination on/Licht an/u07ua.wav",
+      "15_Illumination off/Beleuchtung ausschalten/r10uo.wav",
+      "15_Illumination off/Licht ausschalten/l11it.wav",
+      "16_Fluorescence on/ALA an/a10og.wav",
+      "16_Fluorescence on/ALA an/v01na.wav",
+      "16_Fluorescence on/Fluoreszenz einschalten/e06ar.wav",
+      "16_Fluorescence on/UV/l04ac.wav",
+      "17_Fluorescence off/ALA aus/r09aa.wav",
+      "17_Fluorescence off/Fluoreszenz aus/i08uu.wav",
+      "17_Fluorescence off/Fluoreszenz deaktivieren/v01na.wav",
+      "18_Video on/Aufnahme starten/c12zc.wav",
+      "18_Video on/Start Video/r09aa.wav",
+      "18_Video on/Video aufnehmen/v01na.wav",
+      "18_Video on/Video start/l04ac.wav",
+      "18_Video on/filmen/c12zc.wav",
+      "19_Video off/Video aus/i08uu.wav",
+      "19_Video off/Videoaufnahme stoppen/l04ac.wav",
+      "19_Video off/stoppen Video/r09aa.wav"
+    ],
+    "negative_ids": [
+      "real_eval_0012",
+      "real_eval_0170",
+      "real_eval_0399",
+      "real_eval_0587",
+      "real_eval_0806",
+      "real_eval_1015",
+      "real_eval_1188",
+      "real_eval_1337",
+      "synth_eval_0000",
+      "synth_eval_0031",
+      "synth_eval_0063",
+      "synth_eval_0094",
+      "synth_eval_0126",
+      "synth_eval_0157",
+      "synth_eval_0189",
+      "synth_eval_0220"
+    ],
+    "negative_kinds": [
+      "real_bg",
+      "real_bg",
+      "real_bg",
+      "real_bg",
+      "real_bg",
+      "real_bg",
+      "real_bg",
+      "real_bg",
+      "white",
+      "pink",
+      "pink",
+      "white",
+      "white",
+      "pink",
+      "pink",
+      "white"
+    ]
+  },
+  "negative_data": {
+    "cache_dir": "data/noise_cache",
+    "source_m4a": "data/NeuroOP_Geräusche_echt_241111.m4a",
+    "decoded_cache_wav": "data/noise_cache/background_16k_mono_pcm16.wav",
+    "decoded_duration_s": 4036.0000625,
+    "num_real_windows_total": 1345,
+    "num_real_windows_excluded": 0,
+    "excluded_windows": [],
+    "excluded_reason": "Command-phrase screen: 19-class baseline ensemble (>= 9/11 models agreeing, avg prob >= 0.9); flagged=0",
+    "real_window_rms_dbfs_median": -31.295555861275943,
+    "real_window_rms_dbfs_min": -36.728820726585255,
+    "real_window_rms_dbfs_max": -23.68226541886207,
+    "split_rule": "Deterministic SHA-256 hash-ranked split: windows ordered by SHA-256('<salt>:split:window:<index>'); lowest train_frac go to train, next val_frac to validation, remaining to held-out evaluation. Synthetic pool counts are derived from each real pool at the configured real mix.",
+    "split_salt": "kws20-noise-split-v1",
+    "split_fractions": {
+      "train": 0.7,
+      "val": 0.1,
+      "eval": 0.20000000000000004
+    },
+    "fixed_across_loso_folds": true,
+    "heldout_and_val_never_used_for_training": true,
+    "disjoint_real_pools_verified": true,
+    "real_mix_fraction": 0.55,
+    "synthetic_types": [
+      "white",
+      "pink"
+    ],
+    "synthetic_rms_levels_db": [
+      -75.0,
+      -70.0,
+      -65.0,
+      -60.0,
+      -55.0,
+      -50.0,
+      -45.0,
+      -40.0,
+      -35.0
+    ],
+    "real_noise_gain_range_db": [
+      -30.0,
+      0.0
+    ],
+    "real_noise_gain_policy": "Training real-noise draws use deterministic per-(seed,epoch,item) uniform gain in the configured dB range; validation/held-out items use a fixed deterministic per-window gain in the same range (fixed across folds).",
+    "synthetic_seed_policy": "Evaluation synthetic clips are generated deterministically from (seed, salt, item id) and fixed across folds; training synthetic draws vary deterministically by epoch/item id.",
+    "pools": {
+      "train": {
+        "total": 1711,
+        "real_bg": 941,
+        "synthetic": 770,
+        "by_kind": {
+          "real_bg": 941,
+          "white": 385,
+          "pink": 385
+        },
+        "real_windows": 941
+      },
+      "val": {
+        "total": 244,
+        "real_bg": 134,
+        "synthetic": 110,
+        "by_kind": {
+          "real_bg": 134,
+          "white": 55,
+          "pink": 55
+        },
+        "real_windows": 134
+      },
+      "eval": {
+        "total": 491,
+        "real_bg": 270,
+        "synthetic": 221,
+        "by_kind": {
+          "real_bg": 270,
+          "white": 111,
+          "pink": 110
+        },
+        "real_windows": 270
+      }
+    },
+    "seed": 42
+  },
+  "frontend_parity_vs_utils_LogMel": {
+    "max_abs_error": 0.00042057037353515625,
+    "mean_abs_error": 7.833997983652807e-07,
+    "ref_shape": [
+      64,
+      1,
+      40,
+      301
+    ],
+    "out_shape": [
+      64,
+      1,
+      40,
+      301
+    ],
+    "samples_checked": 64
+  },
+  "export_wrapper_parity_vs_pytorch": {
+    "max_abs_logit_error": 1.430511474609375e-05,
+    "mean_abs_logit_error": 1.2185835203126771e-06,
+    "top1_agreement": 1.0,
+    "num_samples": 64
+  },
+  "onnx": {
+    "file": "bcresnet20.onnx",
+    "size_bytes": 1186769,
+    "opset": [
+      [
+        "ai.onnx",
+        17
+      ]
+    ],
+    "inputs": [
+      {
+        "name": "audio",
+        "shape": [
+          1,
+          1,
+          48000
+        ],
+        "type": "tensor(float)"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "logits",
+        "shape": [
+          1,
+          20
+        ],
+        "type": "tensor(float)"
+      }
+    ],
+    "runtime_checked": "onnxruntime CPUExecutionProvider",
+    "parity_vs_pytorch_export_wrapper": {
+      "max_abs_logit_error": 5.245208740234375e-06,
+      "mean_abs_logit_error": 6.508038268293603e-07,
+      "top1_agreement": 1.0,
+      "num_samples": 64
+    },
+    "parity_vs_raw_pytorch_model": {
+      "max_abs_logit_error": 1.52587890625e-05,
+      "mean_abs_logit_error": 1.2425111890479457e-06,
+      "top1_agreement": 1.0
+    }
+  },
+  "tflite": {
+    "status": "ok",
+    "converter": "onnx2tf (flatbuffer_direct, float32)",
+    "file": "bcresnet20.tflite",
+    "size_bytes": 1180680,
+    "input": {
+      "name": "audio",
+      "shape": [
+        1,
+        1,
+        48000
+      ],
+      "dtype": "float32"
+    },
+    "output": {
+      "name": "logits",
+      "shape": [
+        1,
+        20
+      ],
+      "dtype": "float32"
+    },
+    "parity_vs_onnx": {
+      "max_abs_logit_error": 8.106231689453125e-06,
+      "mean_abs_logit_error": 9.010635153572366e-07,
+      "top1_agreement": 1.0,
+      "num_samples": 64
+    },
+    "parity_vs_pytorch": {
+      "max_abs_logit_error": 8.106231689453125e-06,
+      "mean_abs_logit_error": 7.789321898599155e-07,
+      "top1_agreement": 1.0
+    }
+  },
+  "confidence_threshold": {
+    "recommended": 0.47,
+    "source": "results20/metrics.json (LOSO out-of-fold tuning)",
+    "behavior": "Compute softmax over all 20 logits. If argmax == 19 (20_No_Command), reject as silence/background/no-command regardless of threshold. Otherwise accept the top-1 command only if its probability >= threshold; otherwise reject as uncertain / ask to repeat (never dispatch an action). No OOV speech corpus exists: unknown speech rejection relies on this confidence threshold, not on OOV training data."
+  },
+  "copied_evaluation_artifacts": {
+    "metrics.json": "metrics.json",
+    "confusion_matrix.csv": "confusion_matrix.csv",
+    "confusion_matrix.png": "confusion_matrix.png",
+    "confusion_matrix_commands.csv": "confusion_matrix_commands.csv",
+    "confusion_matrix_commands.png": "confusion_matrix_commands.png"
+  },
+  "loso_metrics_summary": {
+    "evaluation": "leave-one-speaker-out (LOSO)",
+    "speakers_included": [
+      "a10og",
+      "c12zc",
+      "e06ar",
+      "i08uu",
+      "l04ac",
+      "l11it",
+      "o08ea",
+      "r09aa",
+      "r10uo",
+      "u07ua",
+      "v01na"
+    ],
+    "num_samples_evaluated": 1941,
+    "num_command_samples_evaluated": 1450,
+    "num_negative_samples_evaluated": 491,
+    "overall_accuracy": 0.6790314270994333,
+    "macro_f1": 0.5861225643839687,
+    "command_only_accuracy": 0.5717241379310345,
+    "command_only_macro_f1": 0.5649979437729978,
+    "negative_rejection_recall_raw": 0.9959266802443992,
+    "negative_far_raw": 0.004073319755600814,
+    "negative_rejection_recall_at_threshold": 1.0,
+    "negative_far_at_threshold": 0.0,
+    "recommended_threshold": 0.47
+  }
+}

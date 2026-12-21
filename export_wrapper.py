@@ -168,7 +168,7 @@ def prepare_model_for_export(
 
 
 class ExportKWSModel(nn.Module):
-    """Raw audio [B,1,48000] -> logits [B,19]."""
+    """Raw audio [B,1,48000] -> raw logits [B,num_classes] (20 for the new model)."""
 
     def __init__(self, backbone: nn.Module, logmel: nn.Module | None = None):
         super().__init__()

@@ -1,5 +1,15 @@
 # BC-ResNet-19 export and inference contract (NeuroClutch)
 
+> **20-class extension:** The current 20-class v2 model (`20_No_Command` at
+> index 19, speaker-disjoint validation) and its deployment contract are
+> documented in **`exports20_v2/EXPORT.md`**. Current training/LOSO artifacts
+> live in `results20_v2/`, `checkpoints20_v2/`, and `exports20_v2/`
+> (`bcresnet20_v2.onnx` / `bcresnet20_v2.tflite`). The legacy 20-class v1
+> artifacts remain preserved in `results20/`, `checkpoints20/`, `exports20/`
+> (`exports20/EXPORT.md`). The original 19-class baseline artifacts documented
+> below remain preserved untouched in `results/`, `checkpoints/`, and
+> `exports/`.
+
 This document describes the trained German 19-command keyword-spotting model and
 the exact contract for integrating it into the NeuroClutch Flutter/Android app
 (`/home/felix/Documents/Wearables/OpenEarable_App/open_wearable`, under

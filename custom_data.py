@@ -1,5 +1,8 @@
 """Dataset, audio loading and feature extraction for the German 19-command KWS task.
 
+The 19 command folders map to indices 0..18; the 20-class pipeline appends
+index 19 (``20_No_Command``) from ``negative_data.py``.
+
 All audio is decoded with soundfile (torchaudio's decoders are unavailable in the
 target environment).  Log-mel features intentionally mirror ``utils.LogMel``:
 
@@ -25,6 +28,14 @@ import torch.nn.functional as F
 import torchaudio
 from torch.utils.data import Dataset
 
+from augmentations import (
+    apply_pitch_shift,
+    apply_random_eq,
+    apply_rir,
+    apply_vtlp_feature,
+    load_rir_bank,
+)
+
 SR = 16000
 TARGET_SAMPLES = 48000  # exactly 3.000 s
 N_FFT = 512
@@ -33,6 +44,7 @@ HOP_LENGTH = 160
 N_MELS = 40
 LOG_EPS = 1e-6
 N_FRAMES = 301  # 1 + TARGET_SAMPLES // HOP_LENGTH
+NO_COMMAND_LABEL = "20_No_Command"
 
 
 @dataclass
@@ -61,10 +73,43 @@ class AugmentConfig:
     time_mask_num: int = 1
     noise_prob: float = 0.5
     noise_max_amp: float = 0.10
+    # New 20-class pipeline: moderate background/synthetic noise augmentation
+    # for the 19 command classes, drawing ONLY from the fixed train noise pool.
+    bg_aug_prob: float = 0.0
+    bg_aug_snr_min_db: float = 5.0
+    bg_aug_snr_max_db: float = 20.0
     # None -> fill masked bins with the per-utterance mean log-mel value.
     # Filling with 0 on raw log-mel features injects an unnaturally loud band
     # (silence is around -13.8), which slows training substantially.
     specaug_fill: Optional[float] = None
+    # --- Extended augmentation (all disabled by default for compatibility) ---
+    # Duration-preserving pitch shift in semitones (on top of speed perturbation).
+    pitch_prob: float = 1.0
+    pitch_semitones_min: float = 0.0
+    pitch_semitones_max: float = 0.0
+    # VTLP-style frequency warping on the log-mel feature.
+    vtlp_prob: float = 0.0
+    vtlp_alpha_min: float = 0.9
+    vtlp_alpha_max: float = 1.1
+    # Room impulse response convolution (real bank and/or synthetic RIRs).
+    rir_prob: float = 0.0
+    rir_dir: Optional[str] = None
+    rir_real_prob: float = 0.75
+    rir_rt60_min: float = 0.1
+    rir_rt60_max: float = 0.8
+    rir_wet_min: float = 0.15
+    rir_wet_max: float = 0.5
+    # Random channel EQ (tilt / high-pass / low-pass).
+    eq_prob: float = 0.0
+    eq_tilt_min_db_per_octave: float = -2.0
+    eq_tilt_max_db_per_octave: float = 2.0
+    eq_highpass_min_hz: float = 50.0
+    eq_highpass_max_hz: float = 300.0
+    eq_lowpass_min_hz: float = 3200.0
+    eq_lowpass_max_hz: float = 7800.0
+    # Feature-level mixup (handled in the training loop with soft targets).
+    mixup_alpha: float = 0.0
+    mixup_prob: float = 1.0
 
 
 def discover_samples(data_dir: os.PathLike | str) -> Tuple[List[str], List[Sample]]:
@@ -244,13 +289,14 @@ def waveform_augment(
     rng: np.random.Generator,
     cfg: AugmentConfig,
     noise_bank: Optional[Sequence[torch.Tensor]] = None,
+    rir_bank: Optional[Sequence[torch.Tensor]] = None,
 ) -> torch.Tensor:
-    """Light, non-destructive waveform augmentation for 3 s clips.
+    """Configurable waveform augmentation for 3 s clips.
 
-    Speed perturbation uses linear resampling (which changes both tempo and
-    pitch slightly), then crops/pads back to the fixed 3 s length.  Speech in
-    this dataset sits near the centre of the 3 s window, so +-10 % speed and
-    +-0.2 s shifts do not clip the utterance.
+    Speed perturbation uses linear resampling (changes tempo and pitch
+    together), optionally followed by an independent duration-preserving pitch
+    shift, RIR convolution and channel EQ.  Speech in this dataset sits near
+    the centre of the 3 s window, so moderate shifts do not clip the utterance.
     """
     if not cfg.enabled:
         return x
@@ -268,6 +314,21 @@ def waveform_augment(
         else:
             y = F.pad(y, (0, T - y.numel()))
         x = y
+
+    # Independent duration-preserving pitch perturbation.
+    if cfg.pitch_prob > 0.0 and (
+        cfg.pitch_semitones_max > cfg.pitch_semitones_min
+        or abs(cfg.pitch_semitones_min) > 1e-6
+    ):
+        x = apply_pitch_shift(x, rng, cfg)
+
+    # Room impulse response (real bank or synthetic RIRs).
+    if cfg.rir_prob > 0.0:
+        x = apply_rir(x, rng, cfg, rir_bank)
+
+    # Random channel EQ.
+    if cfg.eq_prob > 0.0:
+        x = apply_random_eq(x, rng, cfg)
 
     # Random time shift within the 3 s window (zero-padded, no wrap-around)
     max_shift = int(round(cfg.time_shift_s * SR))
@@ -295,6 +356,37 @@ def waveform_augment(
         x = x * gain
 
     return torch.clamp(x, -1.0, 1.0)
+
+
+def mix_background_at_snr(
+    x: torch.Tensor,
+    noise: torch.Tensor,
+    rng: np.random.Generator,
+    cfg: AugmentConfig,
+) -> torch.Tensor:
+    """Mix a background-noise waveform into a command clip at a moderate SNR.
+
+    SNR is defined relative to the active (non-zero) speech RMS of ``x`` so the
+    trailing digital-zero padding does not artificially lower the speech level.
+    """
+    T = x.numel()
+    if noise.numel() < T:
+        reps = int(np.ceil(T / noise.numel()))
+        noise = noise.repeat(reps)[:T]
+    elif noise.numel() > T:
+        start = int(rng.integers(0, noise.numel() - T + 1))
+        noise = noise[start : start + T]
+    active = x[torch.abs(x) > 1e-4]
+    speech_rms = float(torch.sqrt(torch.mean(active * active)).item()) if active.numel() > 0 else float(
+        torch.sqrt(torch.mean(x * x)).item()
+    )
+    noise_rms = float(torch.sqrt(torch.mean(noise * noise)).item())
+    if speech_rms <= 1e-8 or noise_rms <= 1e-8:
+        return x
+    snr_db = float(rng.uniform(cfg.bg_aug_snr_min_db, cfg.bg_aug_snr_max_db))
+    target_noise_rms = speech_rms / float(10.0 ** (snr_db / 20.0))
+    y = x + noise * (target_noise_rms / noise_rms)
+    return torch.clamp(y, -1.0, 1.0)
 
 
 def spec_augment_feature(
@@ -358,6 +450,7 @@ class KWSWaveDataset(Dataset):
         seed: int = 42,
         epoch: int = 0,
         precompute_features: bool = False,
+        bg_augmenter=None,
     ):
         self.samples = list(samples)
         self.augment = augment
@@ -365,6 +458,13 @@ class KWSWaveDataset(Dataset):
         self.seed = int(seed)
         self.epoch = int(epoch)
         self.noise_bank = load_noise_bank(noise_dir) if augment and noise_dir else []
+        self.rir_bank = (
+            load_rir_bank(self.augment_cfg.rir_dir)
+            if augment and self.augment_cfg.rir_prob > 0.0 and self.augment_cfg.rir_dir
+            else []
+        )
+        # BackgroundAugmenter drawing only from the fixed train negative pool.
+        self.bg_augmenter = bg_augmenter if augment else None
         self.feature = LogMelFeature()
         # Optionally cache features for validation / test (no augmentation).
         self._cache: Optional[torch.Tensor] = None
@@ -390,9 +490,21 @@ class KWSWaveDataset(Dataset):
             x = load_wav_pcm16(s.path)
             if self.augment:
                 rng = np.random.default_rng(self.seed + self.epoch * 1_000_003 + idx * 97)
-                x = waveform_augment(x, rng, self.augment_cfg, self.noise_bank)
+                x = waveform_augment(
+                    x, rng, self.augment_cfg, self.noise_bank, self.rir_bank
+                )
+                if (
+                    self.bg_augmenter is not None
+                    and self.augment_cfg.enabled
+                    and self.augment_cfg.bg_aug_prob > 0.0
+                    and rng.random() < self.augment_cfg.bg_aug_prob
+                ):
+                    noise = self.bg_augmenter.sample(rng, self.epoch)
+                    x = mix_background_at_snr(x, noise, rng, self.augment_cfg)
                 with torch.no_grad():
                     feat = self.feature(x.unsqueeze(0)).squeeze(0)
+                if self.augment_cfg.vtlp_prob > 0.0:
+                    feat = apply_vtlp_feature(feat, rng, self.augment_cfg)
                 if self.augment_cfg.specaugment and rng.random() < self.augment_cfg.specaug_prob:
                     feat = spec_augment_feature(feat, rng, self.augment_cfg)
             else:
@@ -427,6 +539,81 @@ def deterministic_split_by_hash(
     val_paths = {s.relative_path for s in val}
     train = [s for s in samples if s.relative_path not in val_paths]
     return train, val
+
+
+def deterministic_speaker_split(
+    samples: Sequence[Sample],
+    val_fraction: float,
+    salt: str = "kws19-val-v1",
+    explicit_speakers: Optional[Sequence[str]] = None,
+) -> Tuple[List[Sample], List[Sample], List[str]]:
+    """Deterministic speaker-disjoint train/validation split.
+
+    All samples of a selected validation speaker go to validation, so the
+    validation score measures generalization to unseen speakers rather than
+    the same-speaker hash split.  Speaker selection is a SHA-256 hash ranking
+    of ``"<salt>:val-speaker:<speaker>"``, giving a stable, reproducible set
+    independent of sample order.
+
+    Returns ``(train_samples, val_samples, val_speakers)``.
+    """
+    speakers = sorted({s.speaker for s in samples})
+    if not speakers:
+        return [], [], []
+    if val_fraction <= 0 and not explicit_speakers:
+        return list(samples), [], []
+    if explicit_speakers:
+        requested = [sp.strip() for sp in explicit_speakers if str(sp).strip()]
+        unknown = [sp for sp in requested if sp not in speakers]
+        if unknown:
+            raise ValueError(
+                f"Requested validation speaker(s) not present in training pool: {unknown}. "
+                f"Available: {speakers}"
+            )
+        val_speakers = sorted(set(requested))
+        if len(val_speakers) >= len(speakers):
+            raise ValueError(
+                "Speaker validation split must leave at least one training speaker; "
+                f"requested val_speakers={val_speakers}, available={speakers}"
+            )
+    else:
+        if len(speakers) < 2:
+            raise ValueError(
+                "Speaker-grouped validation requires at least 2 speakers in the training pool; "
+                f"got {speakers}. Use --val-mode sample or lower --val-fraction."
+            )
+        n_val = int(round(len(speakers) * float(val_fraction)))
+        n_val = max(1, min(len(speakers) - 1, n_val))
+        ranked = sorted(
+            speakers,
+            key=lambda sp: hashlib.sha256(
+                f"{salt}:val-speaker:{sp}".encode("utf-8")
+            ).hexdigest(),
+        )
+        val_speakers = sorted(ranked[:n_val])
+    val_set = set(val_speakers)
+    train = [s for s in samples if s.speaker not in val_set]
+    val = [s for s in samples if s.speaker in val_set]
+    return train, val, val_speakers
+
+
+def split_validation_samples(
+    samples: Sequence[Sample],
+    val_fraction: float,
+    mode: str = "speaker",
+    salt: str = "kws19-val-v1",
+    explicit_speakers: Optional[Sequence[str]] = None,
+) -> Tuple[List[Sample], List[Sample], List[str]]:
+    """Dispatch between speaker-grouped and legacy sample-level validation."""
+    if mode == "sample":
+        train, val = deterministic_split_by_hash(samples, val_fraction, salt=salt)
+        val_speakers = sorted({s.speaker for s in val})
+        return train, val, val_speakers
+    if mode == "speaker":
+        return deterministic_speaker_split(
+            samples, val_fraction, salt=salt, explicit_speakers=explicit_speakers
+        )
+    raise ValueError(f"Unknown validation mode: {mode}")
 
 
 def limit_samples_per_class(samples: Sequence[Sample], max_per_class: int) -> List[Sample]:

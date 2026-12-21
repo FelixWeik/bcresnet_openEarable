@@ -1,0 +1,20 @@
+true_command,01_Trigger photo,02_Autofocus,03_Move right,04_Move left,05_Move forward,06_Move backward,07_Zoom in,08_Zoom out,09_Focus in,10_Focus out,11_Stop movement,12_Reduce illumination,13_Increase illumination,14_Illumination on,15_Illumination off,16_Fluorescence on,17_Fluorescence off,18_Video on,19_Video off
+01_Trigger photo,0,0,0,0,0,0,1,0,0,0,0,0,1,0,0,1,0,3,0
+02_Autofocus,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,5,0,2,0
+03_Move right,0,0,0,0,0,0,3,0,0,0,0,0,1,0,0,0,0,1,1
+04_Move left,0,0,0,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,2
+05_Move forward,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1,0,3,2
+06_Move backward,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,4,3
+07_Zoom in,0,0,0,0,0,0,5,0,0,0,0,0,0,0,0,0,0,2,1
+08_Zoom out,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,3,0
+09_Focus in,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,5,0
+10_Focus out,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,4,0
+11_Stop movement,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,0,0
+12_Reduce illumination,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,2,0,4,0
+13_Increase illumination,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,3,0,3,1
+14_Illumination on,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4,0,3,0
+15_Illumination off,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,4,0,2,0
+16_Fluorescence on,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8,0,1,0
+17_Fluorescence off,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,5,2,0,0
+18_Video on,0,0,0,0,0,0,3,0,0,0,0,0,0,0,0,1,0,2,3
+19_Video off,0,0,0,0,0,0,4,0,0,0,0,0,0,0,0,0,0,1,3

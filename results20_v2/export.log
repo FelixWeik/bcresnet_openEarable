@@ -1,0 +1,40 @@
+/home/felix/Documents/bcresnet_openEarable/export_models.py:383: DeprecationWarning: You are using the legacy TorchScript-based ONNX export. Starting in PyTorch 2.9, the new torch.export-based ONNX exporter has become the default. Learn more about the new export logic: https://docs.pytorch.org/docs/stable/onnx_export.html. For exporting control flow: https://pytorch.org/tutorials/beginner/onnx/export_control_flow_model_to_onnx_tutorial.html
+  torch.onnx.export(
+/home/felix/Documents/bcresnet_openEarable/export_frontend.py:94: TracerWarning: Converting a tensor to a Python boolean might cause the trace to be incorrect. We can't record the data flow of Python values, so this value will be treated as a constant in the future. This means that the trace might not generalize to other inputs!
+  if audio.ndim != 3 or audio.shape[1] != 1:
+/home/felix/Documents/bcresnet_openEarable/export_frontend.py:96: TracerWarning: Converting a tensor to a Python boolean might cause the trace to be incorrect. We can't record the data flow of Python values, so this value will be treated as a constant in the future. This means that the trace might not generalize to other inputs!
+  if audio.shape[-1] != TARGET_SAMPLES:
+/home/felix/Documents/bcresnet_openEarable/.venv/lib/python3.12/site-packages/torch/onnx/_internal/torchscript_exporter/jit_utils.py:308: UserWarning: Constant folding - Only steps=1 can be constant folded for opset >= 10 onnx::Slice op. Constant folding not applied. (Triggered internally at /__w/pytorch/pytorch/torch/csrc/jit/passes/onnx/constant_fold.cpp:178.)
+  _C._jit_pass_onnx_node_shape_type_inference(node, params_dict, opset_version)
+/home/felix/Documents/bcresnet_openEarable/.venv/lib/python3.12/site-packages/torch/onnx/_internal/torchscript_exporter/utils.py:712: UserWarning: Constant folding - Only steps=1 can be constant folded for opset >= 10 onnx::Slice op. Constant folding not applied. (Triggered internally at /__w/pytorch/pytorch/torch/csrc/jit/passes/onnx/constant_fold.cpp:178.)
+  _C._jit_pass_onnx_graph_shape_type_inference(
+/home/felix/Documents/bcresnet_openEarable/.venv/lib/python3.12/site-packages/torch/onnx/_internal/torchscript_exporter/utils.py:1185: UserWarning: Constant folding - Only steps=1 can be constant folded for opset >= 10 onnx::Slice op. Constant folding not applied. (Triggered internally at /__w/pytorch/pytorch/torch/csrc/jit/passes/onnx/constant_fold.cpp:178.)
+  _C._jit_pass_onnx_graph_shape_type_inference(
+INFO: Created TensorFlow Lite XNNPACK delegate for CPU.
+Loading checkpoint: checkpoints20_v2/final_all.pt
+Model: BCResNet tau=1.0 base_c=8, classes=20
+Prepared export wrapper (BN folded, SubSpectralNorm lowered, fixed-op log-mel).
+Verification samples: 48 held-out command WAVs + 16 held-out negative clips (8 real_bg, 8 synthetic)
+Verifying log-mel frontend against utils.LogMel ...
+labels:	 {'_silence_': 0, '_unknown_': 1, 'down': 2, 'go': 3, 'left': 4, 'no': 5, 'off': 6, 'on': 7, 'right': 8, 'stop': 9, 'up': 10, 'yes': 11}
+  frontend max_abs_error=2.76566e-05, mean_abs_error=1.90731e-07
+Verifying export wrapper against raw PyTorch model ...
+  wrapper max_abs_logit_error=5.72205e-06, mean=7.55678e-07, top1_agreement=1.0000
+Exporting ONNX (opset 17) -> exports20_v2/bcresnet20_v2.onnx ...
+Running onnxruntime parity checks ...
+  ONNX vs PyTorch: max=4.76837e-06, mean=6.08014e-07, top1_agreement=1.0000
+Converting ONNX -> TFLite float32 with onnx2tf ...
+  Wrote exports20_v2/bcresnet20_v2.tflite (1180684 bytes)
+  TFLite vs ONNX: max=6.19888e-06, mean=7.52089e-07, agreement=1.0000
+
+Export complete. Artifacts in exports20_v2/:
+  bcresnet20_v2.onnx (1186769 bytes)
+  bcresnet20_v2.tflite (1180684 bytes)
+  confusion_matrix.csv (1503 bytes)
+  confusion_matrix.png (257452 bytes)
+  confusion_matrix_commands.csv (1394 bytes)
+  confusion_matrix_commands.png (246124 bytes)
+  export_manifest.json (15062 bytes)
+  labels.json (532 bytes)
+  metrics.json (1103730 bytes)
+  onnx2tf.log (2190 bytes)
