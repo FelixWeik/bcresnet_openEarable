@@ -34,13 +34,18 @@ Final model on all 11 speakers (for export):
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import copy
 import csv
 import hashlib
 import json
 import math
 import os
+import pickle
 import random
+import subprocess
+import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -49,7 +54,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
 
 from bcresnet import BCResNets
 from custom_data import (
@@ -136,10 +141,14 @@ def build_model(tau: float, num_classes: int = NUM_CLASSES) -> BCResNets:
 
 
 def maybe_warm_start(model: nn.Module, args: argparse.Namespace) -> bool:
-    """Optionally warm-start a 20-class model from an existing 19-class checkpoint.
+    """Optionally initialize the model from an existing checkpoint.
 
-    Backbone and the first 19 command output rows are copied; the appended
-    class-19 output row is initialized to the mean of the 19 command rows.
+    Supports:
+    * 19-class checkpoint -> 20-class expansion: backbone and first 19 command
+      output rows are copied; the appended class-19 row is initialized to the
+      mean of the 19 command rows.
+    * 20-class checkpoint -> 20-class continuation (e.g. a second cosine cycle
+      from a v2 fold/final model, preserving the same speaker-disjoint split).
     """
     if not args.warm_start:
         return False
@@ -149,10 +158,11 @@ def maybe_warm_start(model: nn.Module, args: argparse.Namespace) -> bool:
     payload = torch.load(str(path), map_location="cpu", weights_only=False)
     old_state = payload["model_state_dict"]
     old_rows = int(payload.get("num_classes", len(payload.get("labels", [])) or 19))
-    if old_rows != 19:
-        raise ValueError(f"Warm-start checkpoint must have 19 classes, got {old_rows}")
+    if old_rows not in (19, NUM_CLASSES):
+        raise ValueError(f"Warm-start checkpoint must have 19 or 20 classes, got {old_rows}")
     target = model.state_dict()
     loaded = 0
+    expanded = False
     for key, old_val in old_state.items():
         if key not in target:
             continue
@@ -160,16 +170,25 @@ def maybe_warm_start(model: nn.Module, args: argparse.Namespace) -> bool:
         if old_val.shape == new_val.shape:
             new_val.copy_(old_val)
             loaded += 1
-        elif key in ("classifier.5.weight", "classifier.5.bias") and old_val.shape[0] == 19 and new_val.shape[0] == 20:
+        elif (
+            old_rows == 19
+            and key in ("classifier.5.weight", "classifier.5.bias")
+            and old_val.shape[0] == 19
+            and new_val.shape[0] == 20
+        ):
             # Append a new class-19 output row initialized to the mean of the
             # 19 existing command rows.
             new_val[:19].copy_(old_val)
             new_val[19].copy_(old_val.float().mean(dim=0).to(dtype=new_val.dtype))
             loaded += 1
+            expanded = True
         else:
             print(f"[warm-start] skipping shape-mismatched key {key}: {tuple(old_val.shape)} vs {tuple(new_val.shape)}")
     model.load_state_dict(target)
-    print(f"[warm-start] loaded {loaded} tensors from {path}; appended class-19 output row")
+    if expanded:
+        print(f"[warm-start] loaded {loaded} tensors from {path}; appended class-19 output row")
+    else:
+        print(f"[warm-start] loaded {loaded} tensors from {path} (20-class continuation)")
     return True
 
 
@@ -382,6 +401,7 @@ def make_augment_config(args: argparse.Namespace) -> AugmentConfig:
         eq_lowpass_max_hz=args.eq_lowpass_max_hz,
         mixup_alpha=args.mixup_alpha,
         mixup_prob=args.mixup_prob,
+        clean_prob=args.clean_prob,
     )
 
 
@@ -407,6 +427,7 @@ def make_train_loaders(
         seed=seed,
         precompute_features=False,
         bg_augmenter=bg_augmenter,
+        preload_waveforms=args.preload_waveforms,
     )
     # NegativeTrainDataset needs quota only after EpochTrainDataset is built;
     # create with temporary quota=0 and let EpochTrainDataset set it.
@@ -887,8 +908,15 @@ def soft_target_cross_entropy(
     targets: torch.Tensor,
     label_smoothing: float,
     num_classes: int = NUM_CLASSES,
+    sample_weights: Optional[torch.Tensor] = None,
+    focal_gamma: float = 0.0,
 ) -> torch.Tensor:
-    """Cross-entropy supporting hard labels, soft targets and label smoothing."""
+    """Cross-entropy supporting hard labels, soft targets, label smoothing,
+    per-sample class weights and optional focal modulation.
+
+    With ``sample_weights=None`` and ``focal_gamma=0`` this is bit-identical to
+    the legacy v2 loss.
+    """
     log_probs = F.log_softmax(logits.float(), dim=-1)
     if targets.ndim == 1:
         target = F.one_hot(targets.long(), num_classes=num_classes).to(log_probs.dtype)
@@ -896,7 +924,148 @@ def soft_target_cross_entropy(
         target = targets.to(log_probs.dtype)
     if label_smoothing > 0.0:
         target = target * (1.0 - label_smoothing) + label_smoothing / float(num_classes)
-    return -(target * log_probs).sum(dim=-1).mean()
+    ce = -(target * log_probs).sum(dim=-1)
+    if focal_gamma and focal_gamma > 0.0:
+        probs = log_probs.exp()
+        p_t = (probs * target).sum(dim=-1).clamp(min=1e-8, max=1.0)
+        ce = ((1.0 - p_t).clamp(min=0.0) ** float(focal_gamma)) * ce
+    if sample_weights is not None:
+        w = sample_weights.to(device=ce.device, dtype=ce.dtype)
+        return (ce * w).sum() / w.sum().clamp(min=1e-8)
+    return ce.mean()
+
+
+def compute_command_class_weights(
+    counts: Sequence[int],
+    mode: str = "none",
+    beta: float = 0.999,
+) -> Optional[np.ndarray]:
+    """Compute 20-class CE weights from the training-fold command counts.
+
+    Only the 19 command classes are re-weighted; class 19 keeps weight 1.0 so
+    negative rejection is not silently changed.  Command weights are normalized
+    to mean 1.0 across the 19 commands (``mode='inverse'`` = inverse frequency,
+    ``mode='effective'`` = effective-number class-balanced weighting).
+    """
+    if mode == "none":
+        return None
+    if mode not in ("inverse", "effective"):
+        raise ValueError(f"Unknown class weighting mode: {mode}")
+    raw: List[float] = []
+    for c in range(19):
+        n = max(1, int(counts[c]))
+        if mode == "inverse":
+            raw.append(1.0 / float(n))
+        else:
+            b = min(max(float(beta), 0.0), 0.999999)
+            raw.append((1.0 - b) / max(1e-12, 1.0 - b**n))
+    mean_raw = float(np.mean(raw))
+    weights = [r / mean_raw for r in raw] + [1.0]
+    return np.asarray(weights, dtype=np.float64)
+
+
+def make_class_balanced_sample_weights(train_ds: "EpochTrainDataset") -> torch.Tensor:
+    """Per-sample sampler weights preserving the configured negative fraction.
+
+    Command classes receive equal total sampling mass (with replacement) while
+    the negative class keeps its configured fraction f = n_neg / n_total.
+    """
+    command_samples = train_ds.command_ds.samples
+    counts: Dict[int, int] = {}
+    for s in command_samples:
+        counts[s.label] = counts.get(s.label, 0) + 1
+    n_cmd = len(command_samples)
+    n_neg = int(train_ds.n_neg)
+    total = n_cmd + n_neg
+    f = float(n_neg) / float(max(1, total))
+    weights: List[float] = []
+    for s in command_samples:
+        n_c = max(1, counts.get(s.label, 1))
+        weights.append((1.0 - f) / (19.0 * float(n_c)))
+    if n_neg > 0:
+        weights.extend([f / float(n_neg)] * n_neg)
+    return torch.tensor(weights, dtype=torch.double)
+
+
+def scale_augment_config(cfg: AugmentConfig, scale: float) -> AugmentConfig:
+    """Interpolate an augmentation config between clean (scale=0) and full."""
+    s = max(0.0, min(1.0, float(scale)))
+    if s >= 1.0:
+        return cfg
+
+    def prob(v: float) -> float:
+        return max(0.0, min(1.0, float(v) * s))
+
+    return AugmentConfig(
+        enabled=cfg.enabled,
+        time_shift_s=cfg.time_shift_s * s,
+        gain_min=1.0 - s * (1.0 - cfg.gain_min),
+        gain_max=1.0 + s * (cfg.gain_max - 1.0),
+        speed_min=1.0 - s * (1.0 - cfg.speed_min),
+        speed_max=1.0 + s * (cfg.speed_max - 1.0),
+        specaugment=cfg.specaugment,
+        specaug_prob=prob(cfg.specaug_prob),
+        freq_mask_param=cfg.freq_mask_param,
+        time_mask_param=cfg.time_mask_param,
+        freq_mask_num=cfg.freq_mask_num,
+        time_mask_num=cfg.time_mask_num,
+        noise_prob=prob(cfg.noise_prob),
+        noise_max_amp=cfg.noise_max_amp,
+        bg_aug_prob=prob(cfg.bg_aug_prob),
+        bg_aug_snr_min_db=cfg.bg_aug_snr_min_db,
+        bg_aug_snr_max_db=cfg.bg_aug_snr_max_db,
+        specaug_fill=cfg.specaug_fill,
+        pitch_prob=prob(cfg.pitch_prob),
+        pitch_semitones_min=cfg.pitch_semitones_min * s,
+        pitch_semitones_max=cfg.pitch_semitones_max * s,
+        vtlp_prob=prob(cfg.vtlp_prob),
+        vtlp_alpha_min=1.0 + s * (cfg.vtlp_alpha_min - 1.0),
+        vtlp_alpha_max=1.0 + s * (cfg.vtlp_alpha_max - 1.0),
+        rir_prob=prob(cfg.rir_prob),
+        rir_dir=cfg.rir_dir,
+        rir_real_prob=cfg.rir_real_prob,
+        rir_rt60_min=cfg.rir_rt60_min,
+        rir_rt60_max=cfg.rir_rt60_max,
+        rir_wet_min=1.0 - s * (1.0 - cfg.rir_wet_min),
+        rir_wet_max=1.0 - s * (1.0 - cfg.rir_wet_max),
+        eq_prob=prob(cfg.eq_prob),
+        eq_tilt_min_db_per_octave=cfg.eq_tilt_min_db_per_octave * s,
+        eq_tilt_max_db_per_octave=cfg.eq_tilt_max_db_per_octave * s,
+        eq_highpass_min_hz=cfg.eq_highpass_min_hz,
+        eq_highpass_max_hz=cfg.eq_highpass_max_hz,
+        eq_lowpass_min_hz=cfg.eq_lowpass_min_hz,
+        eq_lowpass_max_hz=cfg.eq_lowpass_max_hz,
+        mixup_alpha=cfg.mixup_alpha,
+        mixup_prob=prob(cfg.mixup_prob),
+        clean_prob=cfg.clean_prob,
+    )
+
+
+def fit_temperature_scaling(
+    logits: np.ndarray, labels: np.ndarray
+) -> Tuple[float, float, float]:
+    """Fit a scalar temperature on inner-validation logits (NLL minimization).
+
+    Returns ``(temperature, nll_before, nll_after)``.  Used only with
+    speaker-disjoint inner validation data, never held-out speakers/negatives.
+    """
+    if len(logits) == 0:
+        return 1.0, 0.0, 0.0
+    x = torch.as_tensor(np.asarray(logits, dtype=np.float64), dtype=torch.float64)
+    y = torch.as_tensor(np.asarray(labels, dtype=np.int64), dtype=torch.long)
+
+    def nll(t: float) -> float:
+        return float(F.cross_entropy(x / float(t), y).item())
+
+    nll_before = nll(1.0)
+    grid = np.arange(0.05, 5.0001, 0.01)
+    vals = [nll(float(t)) for t in grid]
+    best_t = float(grid[int(np.argmin(vals))])
+    around = np.arange(max(0.05, best_t - 0.02), best_t + 0.0201, 0.0005)
+    vals2 = [nll(float(t)) for t in around]
+    best_t = float(around[int(np.argmin(vals2))])
+    best_nll = min(min(vals), min(vals2))
+    return best_t, nll_before, float(best_nll)
 
 
 def save_checkpoint(
@@ -913,6 +1082,9 @@ def save_checkpoint(
     seed: int,
     best_val_score: Optional[float] = None,
     warm_start_used: bool = False,
+    state_type: str = "raw",
+    candidate_states: Optional[Dict[str, object]] = None,
+    calibration: Optional[Dict[str, object]] = None,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if len(labels) != NUM_CLASSES:
@@ -941,6 +1113,24 @@ def save_checkpoint(
         "val_mode": args.val_mode,
         "val_fraction": float(args.val_fraction),
         "val_split_salt": args.val_split_salt,
+        "selected_state_type": state_type,
+        "candidate_states": candidate_states,
+        "calibration": calibration,
+        "training_method": {
+            "class_weighting": args.class_weighting,
+            "effective_number_beta": args.effective_number_beta,
+            "focal_gamma": args.focal_gamma,
+            "class_balanced_sampling": bool(args.class_balanced_sampling),
+            "ema_decay": args.ema_decay,
+            "ema_start_epoch": args.ema_start_epoch,
+            "topk_avg": args.topk_avg,
+            "model_select": args.model_select,
+            "clean_prob": args.clean_prob,
+            "aug_curriculum_epochs": args.aug_curriculum_epochs,
+            "aug_curriculum_start": args.aug_curriculum_start,
+            "calibrate_temperature": bool(args.calibrate_temperature),
+            "preload_waveforms": bool(args.preload_waveforms),
+        },
         "extended_augmentation": {
             "pitch_prob": args.pitch_prob,
             "pitch_semitones_min": args.pitch_semitones_min,
@@ -965,6 +1155,7 @@ def save_checkpoint(
             "time_mask_num": args.time_mask_num,
             "mixup_alpha": args.mixup_alpha,
             "mixup_prob": args.mixup_prob,
+            "clean_prob": args.clean_prob,
         },
         "args": {
             "tau": args.tau,
@@ -978,6 +1169,12 @@ def save_checkpoint(
             "noise_split_salt": args.noise_split_salt,
             "bg_aug_prob": args.bg_aug_prob,
             "warm_start": args.warm_start,
+            "class_weighting": args.class_weighting,
+            "focal_gamma": args.focal_gamma,
+            "ema_decay": args.ema_decay,
+            "topk_avg": args.topk_avg,
+            "model_select": args.model_select,
+            "calibrate_temperature": bool(args.calibrate_temperature),
         },
     }
     torch.save(payload, str(path))
@@ -1016,11 +1213,30 @@ def train_single_model(
     heldout_neg_loader = bundle["heldout_neg_loader"]
     heldout_neg_ds = bundle["heldout_neg_ds"]
 
+    # Training-fold class distribution (never uses validation/held-out data).
+    command_counts = [0] * 19
+    for s in train_ds.command_ds.samples:
+        command_counts[int(s.label)] += 1
+    class_weights_np = compute_command_class_weights(
+        command_counts, args.class_weighting, args.effective_number_beta
+    )
+    class_weights_t = (
+        torch.tensor(class_weights_np, dtype=torch.float32, device=device)
+        if class_weights_np is not None
+        else None
+    )
+    sampler_weights = (
+        make_class_balanced_sample_weights(train_ds)
+        if args.class_balanced_sampling
+        else None
+    )
+
     model = build_model(args.tau, NUM_CLASSES).to(device)
     warm_start_used = maybe_warm_start(model, args)
     lr = float(args.warm_start_lr) if (warm_start_used and args.warm_start_lr is not None) else (
         float(args.lr) * float(args.warm_start_lr_scale) if warm_start_used else float(args.lr)
     )
+    base_aug_cfg = copy.deepcopy(bundle["aug_cfg"])
     aug_cfg = bundle["aug_cfg"]
     use_mixup = (
         aug_cfg.enabled
@@ -1037,10 +1253,41 @@ def train_single_model(
     else:
         optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=args.weight_decay)
 
+    ema_enabled = bool(args.ema_decay and args.ema_decay > 0.0)
+    ema_shadow: Optional[Dict[str, torch.Tensor]] = None
+    ema_updates = 0
+    ema_start_epoch = max(1, int(args.ema_start_epoch))
+    if ema_enabled:
+        ema_shadow = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+    topk_k = int(args.topk_avg or 0)
+    topk_entries: List[Tuple[float, float, int, Dict[str, torch.Tensor]]] = []
+    aux_model = None
+    if ema_enabled or topk_k > 1:
+        # Build the evaluation-only auxiliary model without consuming the main
+        # model's global RNG stream (dropout masks must match the legacy path).
+        with torch.random.fork_rng(devices=[]):
+            aux_model = build_model(args.tau, NUM_CLASSES).to(device)
+
     # DataLoader is created once per fold; shuffle order is re-seeded each epoch.
     def make_train_loader(epoch_seed: int) -> DataLoader:
         g = torch.Generator()
         g.manual_seed(int(epoch_seed))
+        if sampler_weights is not None:
+            sampler = WeightedRandomSampler(
+                sampler_weights,
+                num_samples=len(train_ds),
+                replacement=True,
+                generator=g,
+            )
+            return DataLoader(
+                train_ds,
+                batch_size=args.batch_size,
+                shuffle=False,
+                sampler=sampler,
+                num_workers=args.num_workers,
+                drop_last=False,
+                worker_init_fn=worker_init_fn if args.num_workers > 0 else None,
+            )
         return DataLoader(
             train_ds,
             batch_size=args.batch_size,
@@ -1050,6 +1297,64 @@ def train_single_model(
             generator=g,
             worker_init_fn=worker_init_fn if args.num_workers > 0 else None,
         )
+
+    def evaluate_validation_on(mdl):
+        out = {
+            "val_loss": None,
+            "val_command_acc": None,
+            "val_command_macro_f1": None,
+            "val_neg_rej": None,
+            "val_neg_far": None,
+            "val_score": None,
+        }
+        if (
+            val_cmd_loader is not None
+            and val_cmd_ds is not None
+            and len(val_cmd_ds) > 0
+        ):
+            val_cmd_logits, val_cmd_labels, _, val_cmd_loss = evaluate_logits(
+                mdl, val_cmd_loader, device, len(val_cmd_ds)
+            )
+            val_cmd_probs = torch.softmax(val_cmd_logits, dim=-1).numpy()
+            val_cmd_pred = val_cmd_probs.argmax(axis=1)
+            val_command_acc = float(np.mean(val_cmd_pred == val_cmd_labels.numpy()))
+            val_cmd_metrics = compute_command_metrics(
+                val_cmd_labels.numpy(), val_cmd_pred, command_labels
+            )
+            val_command_macro_f1 = float(val_cmd_metrics["macro_avg"]["f1"])
+            if val_neg_loader is not None and val_neg_ds is not None and len(val_neg_ds) > 0:
+                val_neg_logits, val_neg_labels, _, val_neg_loss = evaluate_logits(
+                    mdl, val_neg_loader, device, len(val_neg_ds)
+                )
+                val_neg_probs = torch.softmax(val_neg_logits, dim=-1).numpy()
+                val_neg_pred = val_neg_probs.argmax(axis=1)
+                val_neg_rej = float(np.mean(val_neg_pred == NO_COMMAND_INDEX))
+                val_neg_far = 1.0 - val_neg_rej
+            else:
+                val_neg_loss = 0.0
+                val_neg_rej = 0.0
+                val_neg_far = 0.0
+            n_total_val = len(val_cmd_ds) + (len(val_neg_ds) if val_neg_ds is not None else 0)
+            val_loss = (
+                val_cmd_loss * len(val_cmd_ds)
+                + val_neg_loss * (len(val_neg_ds) if val_neg_ds is not None else 0)
+            ) / max(1, n_total_val)
+            val_score = (
+                0.40 * val_command_acc
+                + 0.30 * val_command_macro_f1
+                + 0.30 * float(val_neg_rej)
+            )
+            out.update(
+                {
+                    "val_loss": val_loss,
+                    "val_command_acc": val_command_acc,
+                    "val_command_macro_f1": val_command_macro_f1,
+                    "val_neg_rej": val_neg_rej,
+                    "val_neg_far": val_neg_far,
+                    "val_score": val_score,
+                }
+            )
+        return out
 
     steps_per_epoch = max(1, int(math.ceil(len(train_ds) / args.batch_size)))
     total_steps = max(1, steps_per_epoch * args.epochs)
@@ -1070,8 +1375,31 @@ def train_single_model(
     best_val_acc = -1.0
     best_val_loss = float("inf")
     best_val_score = -1.0
+    best_ema_state = None
+    best_ema_epoch = 0
+    best_ema_val_acc = -1.0
+    best_ema_val_loss = float("inf")
+    best_ema_val_score = -1.0
     step = 0
     history = []
+    if warm_start_used:
+        # Keep the initialization itself as a selectable raw state so a short
+        # continuation can never overwrite a better pre-existing checkpoint on
+        # inner-validation score.
+        init_val_info = evaluate_validation_on(model)
+        if init_val_info["val_score"] is not None:
+            best_state = {
+                k: v.detach().cpu().clone() for k, v in model.state_dict().items()
+            }
+            best_epoch = 0
+            best_val_acc = float(init_val_info["val_command_acc"])
+            best_val_loss = float(init_val_info["val_loss"])
+            best_val_score = float(init_val_info["val_score"])
+            print(
+                f"{verbose_prefix}warm-start initial state: "
+                f"val_loss={best_val_loss:.4f} val_cmd_acc={best_val_acc:.4f} "
+                f"val_score={best_val_score:.4f}"
+            )
     print(
         f"{verbose_prefix}train samples/epoch={len(train_ds)} "
         f"({train_ds.n_cmd} commands + {train_ds.n_neg} negatives; "
@@ -1081,10 +1409,35 @@ def train_single_model(
             if use_mixup
             else ""
         )
+        + (
+            f"; class_weighting={args.class_weighting}"
+            if class_weights_t is not None
+            else ""
+        )
+        + (
+            f"; focal_gamma={args.focal_gamma:.2f}"
+            if args.focal_gamma and args.focal_gamma > 0
+            else ""
+        )
+        + (
+            f"; ema_decay={args.ema_decay}"
+            if ema_enabled
+            else ""
+        )
     )
 
     for epoch in range(1, args.epochs + 1):
+        if args.aug_curriculum_epochs and args.aug_curriculum_epochs > 0:
+            ramp = float(args.aug_curriculum_epochs)
+            start_scale = float(args.aug_curriculum_start)
+            frac = min(1.0, float(epoch - 1) / max(1e-9, ramp))
+            aug_scale = start_scale + (1.0 - start_scale) * frac
+            train_ds.command_ds.augment_cfg = scale_augment_config(base_aug_cfg, aug_scale)
+        else:
+            aug_scale = 1.0
         train_ds.set_epoch(epoch)
+        if ema_enabled and epoch == ema_start_epoch:
+            ema_shadow = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
         model.train()
         train_loader = make_train_loader(seed + epoch * 104_729)
         mixup_rng = np.random.default_rng(seed + epoch * 7_919 + 31)
@@ -1117,16 +1470,44 @@ def train_single_model(
                 soft_targets = lam * onehot + (1.0 - lam) * onehot[perm]
             with torch.autocast(device_type="cpu", dtype=torch.bfloat16, enabled=use_bf16):
                 logits = model(mixed_feats)
+            sample_weights = class_weights_t[targets] if class_weights_t is not None else None
             loss = (
-                soft_target_cross_entropy(logits, soft_targets, args.label_smoothing)
+                soft_target_cross_entropy(
+                    logits,
+                    soft_targets,
+                    args.label_smoothing,
+                    sample_weights=sample_weights,
+                    focal_gamma=args.focal_gamma,
+                )
                 if soft_targets is not None
-                else soft_target_cross_entropy(logits, targets, args.label_smoothing)
+                else soft_target_cross_entropy(
+                    logits,
+                    targets,
+                    args.label_smoothing,
+                    sample_weights=sample_weights,
+                    focal_gamma=args.focal_gamma,
+                )
             )
             loss.backward()
             if args.grad_clip and args.grad_clip > 0:
                 torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
             optimizer.step()
             step += 1
+            if ema_enabled and epoch >= ema_start_epoch:
+                ema_updates += 1
+                decay = min(
+                    float(args.ema_decay),
+                    float(1 + ema_updates) / float(10 + ema_updates),
+                )
+                with torch.no_grad():
+                    current = model.state_dict()
+                    for k, v in current.items():
+                        if ema_shadow[k].is_floating_point():
+                            ema_shadow[k].mul_(decay).add_(
+                                v.detach().cpu().to(ema_shadow[k].dtype), alpha=1.0 - decay
+                            )
+                        else:
+                            ema_shadow[k].copy_(v.detach().cpu())
 
             bs = int(targets.numel())
             total_loss += float(loss.item()) * bs
@@ -1138,52 +1519,14 @@ def train_single_model(
         train_loss = total_loss / max(1, seen)
         train_acc = correct / max(1, seen)
 
-        val_loss = None
-        val_command_acc = None
-        val_command_macro_f1 = None
-        val_neg_rej = None
-        val_neg_far = None
-        val_score = None
-        if (
-            val_cmd_loader is not None
-            and val_cmd_ds is not None
-            and len(val_cmd_ds) > 0
-        ):
-            val_cmd_logits, val_cmd_labels, _, val_cmd_loss = evaluate_logits(
-                model, val_cmd_loader, device, len(val_cmd_ds)
-            )
-            val_cmd_probs = torch.softmax(val_cmd_logits, dim=-1).numpy()
-            val_cmd_pred = val_cmd_probs.argmax(axis=1)
-            val_command_acc = float(np.mean(val_cmd_pred == val_cmd_labels.numpy()))
-            val_cmd_metrics = compute_command_metrics(
-                val_cmd_labels.numpy(), val_cmd_pred, command_labels
-            )
-            val_command_macro_f1 = float(val_cmd_metrics["macro_avg"]["f1"])
-            if val_neg_loader is not None and val_neg_ds is not None and len(val_neg_ds) > 0:
-                val_neg_logits, val_neg_labels, _, val_neg_loss = evaluate_logits(
-                    model, val_neg_loader, device, len(val_neg_ds)
-                )
-                val_neg_probs = torch.softmax(val_neg_logits, dim=-1).numpy()
-                val_neg_pred = val_neg_probs.argmax(axis=1)
-                val_neg_rej = float(np.mean(val_neg_pred == NO_COMMAND_INDEX))
-                val_neg_far = 1.0 - val_neg_rej
-            else:
-                val_neg_loss = 0.0
-                val_neg_rej = 0.0
-                val_neg_far = 0.0
-            n_total_val = len(val_cmd_ds) + (len(val_neg_ds) if val_neg_ds is not None else 0)
-            val_loss = (
-                val_cmd_loss * len(val_cmd_ds)
-                + val_neg_loss * (len(val_neg_ds) if val_neg_ds is not None else 0)
-            ) / max(1, n_total_val)
-            # Balanced checkpoint selection: command accuracy, command macro F1
-            # and class-19 negative rejection are weighted separately so class 19
-            # cannot dominate selection via raw sample counts.
-            val_score = (
-                0.40 * val_command_acc
-                + 0.30 * val_command_macro_f1
-                + 0.30 * float(val_neg_rej)
-            )
+        val_info = evaluate_validation_on(model)
+        val_loss = val_info["val_loss"]
+        val_command_acc = val_info["val_command_acc"]
+        val_command_macro_f1 = val_info["val_command_macro_f1"]
+        val_neg_rej = val_info["val_neg_rej"]
+        val_neg_far = val_info["val_neg_far"]
+        val_score = val_info["val_score"]
+        if val_score is not None:
             improved = (val_score > best_val_score + 1e-9) or (
                 abs(val_score - best_val_score) <= 1e-9 and val_loss < best_val_loss
             )
@@ -1196,6 +1539,29 @@ def train_single_model(
             best_val_loss = float(val_loss) if val_loss is not None else float("nan")
             best_val_score = float(val_score) if val_score is not None else float("nan")
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+
+        ema_val_info = None
+        if ema_enabled and epoch >= ema_start_epoch and ema_shadow is not None and aux_model is not None:
+            aux_model.load_state_dict(ema_shadow)
+            ema_val_info = evaluate_validation_on(aux_model)
+            ema_score = ema_val_info["val_score"]
+            if ema_score is not None:
+                ema_improved = (ema_score > best_ema_val_score + 1e-9) or (
+                    abs(ema_score - best_ema_val_score) <= 1e-9
+                    and ema_val_info["val_loss"] < best_ema_val_loss
+                )
+                if ema_improved:
+                    best_ema_epoch = epoch
+                    best_ema_val_acc = float(ema_val_info["val_command_acc"])
+                    best_ema_val_loss = float(ema_val_info["val_loss"])
+                    best_ema_val_score = float(ema_score)
+                    best_ema_state = {k: v.detach().cpu().clone() for k, v in ema_shadow.items()}
+
+        if topk_k > 1 and val_score is not None:
+            state_cpu = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+            topk_entries.append((float(val_score), float(val_loss), int(epoch), state_cpu))
+            topk_entries.sort(key=lambda e: (e[0], -e[1]), reverse=True)
+            topk_entries = topk_entries[:topk_k]
 
         record = {
             "epoch": epoch,
@@ -1212,6 +1578,18 @@ def train_single_model(
             "val_selection_score": val_score,
             "seconds": time.time() - t0,
         }
+        if args.aug_curriculum_epochs and args.aug_curriculum_epochs > 0:
+            record["aug_scale"] = float(aug_scale)
+        if ema_val_info is not None:
+            record.update(
+                {
+                    "ema_val_loss": ema_val_info["val_loss"],
+                    "ema_val_command_accuracy": ema_val_info["val_command_acc"],
+                    "ema_val_command_macro_f1": ema_val_info["val_command_macro_f1"],
+                    "ema_val_negative_rejection_recall": ema_val_info["val_neg_rej"],
+                    "ema_val_selection_score": ema_val_info["val_score"],
+                }
+            )
         history.append(record)
         dt = time.time() - t0
         val_str = (
@@ -1221,14 +1599,126 @@ def train_single_model(
             if val_loss is not None
             else ""
         )
+        if ema_val_info is not None and ema_val_info["val_score"] is not None:
+            val_str += (
+                f" ema_val_score={ema_val_info['val_score']:.4f} "
+                f"ema_cmd_acc={ema_val_info['val_command_acc']:.4f}"
+            )
         print(
             f"{verbose_prefix}epoch {epoch}/{args.epochs} "
             f"train_loss={train_loss:.4f} train_acc={train_acc:.4f}{val_str} ({dt:.1f}s)"
         )
 
     assert best_state is not None
-    model.load_state_dict(best_state)
+
+    # Candidate 3: top-k checkpoint soup (uniform average of the best raw
+    # checkpoints ranked by the leakage-free inner-validation score).
+    soup_state = None
+    soup_val_info = None
+    soup_topk_used = 0
+    if topk_k > 1 and len(topk_entries) > 0:
+        entries = topk_entries
+        soup_state = {}
+        for k in entries[0][3].keys():
+            vals = [e[3][k] for e in entries]
+            if vals[0].is_floating_point():
+                soup_state[k] = torch.stack([v.float() for v in vals], dim=0).mean(dim=0).to(vals[0].dtype)
+            else:
+                soup_state[k] = vals[0].clone()
+        soup_topk_used = len(entries)
+        if aux_model is None:
+            aux_model = build_model(args.tau, NUM_CLASSES).to(device)
+        aux_model.load_state_dict(soup_state)
+        soup_val_info = evaluate_validation_on(aux_model)
+
+    candidates: Dict[str, Dict[str, object]] = {
+        "raw": {
+            "state": best_state,
+            "epoch": int(best_epoch),
+            "val_loss": float(best_val_loss),
+            "val_acc": float(best_val_acc),
+            "val_score": float(best_val_score),
+        }
+    }
+    if best_ema_state is not None:
+        candidates["ema"] = {
+            "state": best_ema_state,
+            "epoch": int(best_ema_epoch),
+            "val_loss": float(best_ema_val_loss),
+            "val_acc": float(best_ema_val_acc),
+            "val_score": float(best_ema_val_score),
+        }
+    if soup_state is not None and soup_val_info is not None and soup_val_info["val_score"] is not None:
+        candidates["soup"] = {
+            "state": soup_state,
+            "epoch": int(max((e[2] for e in topk_entries), default=0)),
+            "val_loss": float(soup_val_info["val_loss"]),
+            "val_acc": float(soup_val_info["val_command_acc"]),
+            "val_score": float(soup_val_info["val_score"]),
+        }
+
+    select_mode = str(args.model_select)
+    if select_mode == "best":
+        chosen_name = max(
+            candidates.keys(),
+            key=lambda n: (float(candidates[n]["val_score"]), -float(candidates[n]["val_loss"])),
+        )
+    elif select_mode in candidates:
+        chosen_name = select_mode
+    else:
+        chosen_name = "raw"
+    chosen = candidates[chosen_name]
+    selected_state = chosen["state"]
+    selected_state_type = chosen_name
+    selected_epoch = int(chosen["epoch"])
+    selected_val_acc = float(chosen["val_acc"])
+    selected_val_loss = float(chosen["val_loss"])
+    selected_val_score = float(chosen["val_score"])
+    candidate_meta = {
+        name: {
+            "epoch": int(c["epoch"]),
+            "val_acc": float(c["val_acc"]),
+            "val_loss": float(c["val_loss"]),
+            "val_score": float(c["val_score"]),
+        }
+        for name, c in candidates.items()
+    }
+    if soup_state is not None and soup_val_info is not None and soup_val_info["val_score"] is None:
+        candidate_meta["soup_computed"] = {"val_score": None, "topk_used": soup_topk_used}
+
+    model.load_state_dict(selected_state)
     model.eval()
+
+    # Leakage-free temperature scaling: fitted ONLY on the speaker-disjoint
+    # inner-validation commands + fixed validation noise pool.  The held-out
+    # speaker and held-out negative pool are never used.
+    temperature = 1.0
+    calibration_info = None
+    if args.calibrate_temperature:
+        val_logits_parts: List[np.ndarray] = []
+        val_labels_parts: List[np.ndarray] = []
+        if val_cmd_loader is not None and val_cmd_ds is not None and len(val_cmd_ds) > 0:
+            l, y, _, _ = evaluate_logits(model, val_cmd_loader, device, len(val_cmd_ds))
+            val_logits_parts.append(l.numpy())
+            val_labels_parts.append(y.numpy())
+        if val_neg_loader is not None and val_neg_ds is not None and len(val_neg_ds) > 0:
+            l, y, _, _ = evaluate_logits(model, val_neg_loader, device, len(val_neg_ds))
+            val_logits_parts.append(l.numpy())
+            val_labels_parts.append(y.numpy())
+        if val_logits_parts:
+            all_l = np.concatenate(val_logits_parts, axis=0)
+            all_y = np.concatenate(val_labels_parts, axis=0)
+        else:
+            all_l = np.zeros((0, NUM_CLASSES), dtype=np.float32)
+            all_y = np.zeros((0,), dtype=np.int64)
+        temperature, nll_before, nll_after = fit_temperature_scaling(all_l, all_y)
+        calibration_info = {
+            "fit_source": "speaker-disjoint inner validation commands + fixed validation noise pool",
+            "temperature": float(temperature),
+            "val_nll_before": float(nll_before),
+            "val_nll_after": float(nll_after),
+            "num_val_samples": int(len(all_y)),
+        }
 
     heldout_command_predictions: List[Dict[str, object]] = []
     heldout_negative_predictions: List[Dict[str, object]] = []
@@ -1242,31 +1732,44 @@ def train_single_model(
             model, heldout_cmd_loader, device, len(heldout_cmd_ds)
         )
         cmd_probs = torch.softmax(cmd_logits, dim=-1).numpy()
+        cmd_probs_cal = (
+            torch.softmax(cmd_logits / float(temperature), dim=-1).numpy()
+            if args.calibrate_temperature
+            else None
+        )
         cmd_y_np = cmd_y.numpy()
         cmd_pred = cmd_probs.argmax(axis=1)
         cmd_metrics = compute_command_metrics(cmd_y_np, cmd_pred, command_labels)
         neg_metrics_raw = None
+        neg_metrics_cal_raw = None
         neg_loss = 0.0
         if heldout_neg_loader is not None and heldout_neg_ds is not None and len(heldout_neg_ds) > 0:
             neg_logits, neg_y, _, neg_loss = evaluate_logits(
                 model, heldout_neg_loader, device, len(heldout_neg_ds)
             )
             neg_probs = torch.softmax(neg_logits, dim=-1).numpy()
+            neg_probs_cal = (
+                torch.softmax(neg_logits / float(temperature), dim=-1).numpy()
+                if args.calibrate_temperature
+                else None
+            )
             neg_pred = neg_probs.argmax(axis=1)
             neg_metrics_raw = negative_rejection_breakdown(
                 negative_pools.eval, neg_probs, neg_pred, threshold=None
             )
             for i, item in enumerate(negative_pools.eval):
-                heldout_negative_predictions.append(
-                    {
-                        "item": item,
-                        "probabilities": neg_probs[i].astype(float).tolist(),
-                        "pred_idx": int(neg_pred[i]),
-                        "confidence": float(neg_probs[i].max()),
-                        "true_idx": NO_COMMAND_INDEX,
-                        "fold_speaker": heldout_name,
-                    }
-                )
+                row = {
+                    "item": item,
+                    "probabilities": neg_probs[i].astype(float).tolist(),
+                    "pred_idx": int(neg_pred[i]),
+                    "confidence": float(neg_probs[i].max()),
+                    "true_idx": NO_COMMAND_INDEX,
+                    "fold_speaker": heldout_name,
+                }
+                if neg_probs_cal is not None:
+                    row["calibrated_probabilities"] = neg_probs_cal[i].astype(float).tolist()
+                    row["temperature"] = float(temperature)
+                heldout_negative_predictions.append(row)
         n_ho = len(heldout_cmd_ds) + (len(heldout_neg_ds) if heldout_neg_ds is not None else 0)
         heldout_loss = (
             cmd_loss * len(heldout_cmd_ds)
@@ -1280,33 +1783,61 @@ def train_single_model(
             "loss": float(heldout_loss),
             "command_metrics": cmd_metrics,
             "negative_metrics_raw": neg_metrics_raw,
+            "selected_state_type": selected_state_type,
+            "selected_epoch": selected_epoch,
+            "temperature": float(temperature) if args.calibrate_temperature else None,
+            "calibration": calibration_info,
         }
         print(
             f"{verbose_prefix}held-out speaker {heldout_name}: "
             f"command_acc={cmd_metrics['accuracy']:.4f} "
             f"command_macro_f1={cmd_metrics['macro_avg']['f1']:.4f} "
             f"neg_rejection={neg_metrics_raw['all']['rejection_recall'] if neg_metrics_raw else float('nan'):.4f} "
+            f"state={selected_state_type}@{selected_epoch} "
             f"n_cmd={len(heldout_cmd_ds)} n_neg={len(heldout_neg_ds) if heldout_neg_ds is not None else 0}"
         )
         for i, sample in enumerate(heldout_samples or []):
-            heldout_command_predictions.append(
-                {
-                    "sample": sample,
-                    "probabilities": cmd_probs[i].astype(float).tolist(),
-                    "true_idx": int(sample.label),
-                    "pred_idx": int(cmd_pred[i]),
-                    "confidence": float(cmd_probs[i].max()),
-                    "fold_speaker": heldout_name,
-                }
-            )
+            row = {
+                "sample": sample,
+                "probabilities": cmd_probs[i].astype(float).tolist(),
+                "true_idx": int(sample.label),
+                "pred_idx": int(cmd_pred[i]),
+                "confidence": float(cmd_probs[i].max()),
+                "fold_speaker": heldout_name,
+            }
+            if cmd_probs_cal is not None:
+                row["calibrated_probabilities"] = cmd_probs_cal[i].astype(float).tolist()
+                row["temperature"] = float(temperature)
+            heldout_command_predictions.append(row)
 
     return {
         "model": model,
-        "best_state": best_state,
-        "best_epoch": best_epoch,
-        "best_val_acc": None if math.isnan(best_val_acc) else best_val_acc,
-        "best_val_loss": None if math.isnan(best_val_loss) else best_val_loss,
-        "best_val_score": None if math.isnan(best_val_score) else best_val_score,
+        "best_state": selected_state,
+        "best_epoch": selected_epoch,
+        "best_val_acc": None if math.isnan(selected_val_acc) else selected_val_acc,
+        "best_val_loss": None if math.isnan(selected_val_loss) else selected_val_loss,
+        "best_val_score": None if math.isnan(selected_val_score) else selected_val_score,
+        "selected_state_type": selected_state_type,
+        "selected_epoch": selected_epoch,
+        "candidate_states": candidate_meta,
+        "raw_best_epoch": int(best_epoch),
+        "raw_best_val_score": None if math.isnan(best_val_score) else float(best_val_score),
+        "raw_best_val_acc": None if math.isnan(best_val_acc) else float(best_val_acc),
+        "ema_best_epoch": int(best_ema_epoch) if best_ema_state is not None else None,
+        "ema_best_val_score": (
+            None if best_ema_state is None or math.isnan(best_ema_val_score) else float(best_ema_val_score)
+        ),
+        "soup_val_score": (
+            float(soup_val_info["val_score"])
+            if soup_val_info is not None and soup_val_info["val_score"] is not None
+            else None
+        ),
+        "soup_topk_used": int(soup_topk_used),
+        "temperature": float(temperature) if args.calibrate_temperature else None,
+        "calibration": calibration_info,
+        "class_weighting": args.class_weighting,
+        "class_weights": class_weights_np.tolist() if class_weights_np is not None else None,
+        "class_balanced_sampling": bool(args.class_balanced_sampling),
         "warm_start_used": warm_start_used,
         "history": history,
         "heldout_metrics": heldout_metrics,
@@ -1624,6 +2155,51 @@ def aggregate_and_save_results(
         ),
     }
 
+    calibration_summary = None
+    if any(
+        "calibrated_probabilities" in r
+        for r in list(fold_command_predictions)
+        + [row for rows in fold_negative_predictions_by_fold.values() for row in rows]
+    ):
+        probs_cmd_cal = (
+            np.array([r.get("calibrated_probabilities", r["probabilities"]) for r in fold_command_predictions], dtype=np.float64)
+            if fold_command_predictions
+            else np.zeros((0, len(labels)))
+        )
+        probs_neg_cal = (
+            np.array([r.get("calibrated_probabilities", r["probabilities"]) for r in neg_oof_rows], dtype=np.float64)
+            if neg_oof_rows
+            else np.zeros((0, len(labels)))
+        )
+        probs_cal = np.concatenate([probs_cmd_cal, probs_neg_cal], axis=0)
+        pred_cmd_cal = probs_cmd_cal.argmax(axis=1) if len(probs_cmd_cal) else np.zeros(0, dtype=np.int64)
+        thr_cal = analyze_threshold(probs_cal, y_true)
+        rec_thr_cal = float(thr_cal["recommended_threshold"])
+        conf_cmd_cal = probs_cmd_cal.max(axis=1) if len(probs_cmd_cal) else np.zeros(0)
+        pred_cmd_cal_thr = pred_cmd_cal.copy()
+        if len(pred_cmd_cal_thr):
+            pred_cmd_cal_thr[
+                (pred_cmd_cal_thr != NO_COMMAND_INDEX) & (conf_cmd_cal < rec_thr_cal)
+            ] = NO_COMMAND_INDEX
+        calibration_summary = {
+            "fit_source": "speaker-disjoint inner validation commands + fixed validation noise pool only",
+            "note": "Temperature scaling is monotonic: raw argmax accuracy/macro-F1 and raw negative rejection are unchanged; calibrated threshold behavior is reported separately.",
+            "per_fold": {
+                fr["speaker"]: fr.get("calibration") for fr in fold_results if fr.get("calibration") is not None
+            },
+            "calibrated_threshold_analysis": thr_cal,
+            "calibrated_recommended_threshold": rec_thr_cal,
+            "calibrated_command_only_metrics_at_threshold": compute_command_metrics(
+                y_true_cmd, pred_cmd_cal_thr, command_labels
+            ),
+            "calibrated_negative_metrics_at_threshold": negative_rejection_breakdown(
+                negative_items_oof,
+                probs_neg_cal,
+                probs_neg_cal.argmax(axis=1) if len(probs_neg_cal) else np.zeros(0, dtype=np.int64),
+                threshold=rec_thr_cal,
+            ),
+        }
+
     rare_class_warnings = []
     for i, name in enumerate(command_labels):
         pc = command_metrics["per_command"][name]
@@ -1652,6 +2228,11 @@ def aggregate_and_save_results(
             "best_val_acc": fr.get("best_val_acc"),
             "best_val_score": fr.get("best_val_score"),
             "best_val_loss": fr.get("best_val_loss"),
+            "selected_state_type": fr.get("selected_state_type"),
+            "selected_epoch": fr.get("selected_epoch"),
+            "candidate_states": fr.get("candidate_states"),
+            "temperature": fr.get("temperature"),
+            "calibration": fr.get("calibration"),
             "history": fr.get("history", []),
             "heldout_metrics": fr.get("heldout_metrics"),
             "negative_metrics_raw_all_folds_pool": fr.get("negative_metrics_raw_all_folds_pool"),
@@ -1710,6 +2291,7 @@ def aggregate_and_save_results(
         "out_of_fold_predictions_csv": str(results_dir / "out_of_fold_predictions.csv"),
         "recommended_threshold": recommended_threshold,
         "threshold_analysis": threshold_analysis,
+        "calibration": calibration_summary,
         "baseline_comparison": baseline_comparison,
         "rare_class_warnings": rare_class_warnings,
         "folds": fold_results,
@@ -1763,6 +2345,7 @@ def aggregate_and_save_results(
             "bf16": args.bf16,
             "tau_choices": [1.0, 1.5, 2.0, 3.0, 6.0, 8.0],
             "warm_start": args.warm_start,
+            "warm_start_dir": args.warm_start_dir,
             "warm_start_used": any(fr.get("warm_start_used") for fr in fold_results),
             "warm_start_lr": args.warm_start_lr,
             "warm_start_lr_scale": args.warm_start_lr_scale,
@@ -1790,6 +2373,19 @@ def aggregate_and_save_results(
             "eq_lowpass_max_hz": args.eq_lowpass_max_hz,
             "mixup_alpha": args.mixup_alpha,
             "mixup_prob": args.mixup_prob,
+            "clean_prob": args.clean_prob,
+            "class_weighting": args.class_weighting,
+            "effective_number_beta": args.effective_number_beta,
+            "focal_gamma": args.focal_gamma,
+            "class_balanced_sampling": bool(args.class_balanced_sampling),
+            "ema_decay": args.ema_decay,
+            "ema_start_epoch": args.ema_start_epoch,
+            "topk_avg": args.topk_avg,
+            "model_select": args.model_select,
+            "aug_curriculum_epochs": args.aug_curriculum_epochs,
+            "aug_curriculum_start": args.aug_curriculum_start,
+            "calibrate_temperature": bool(args.calibrate_temperature),
+            "preload_waveforms": bool(args.preload_waveforms),
             "smoke_test": args.smoke_test,
         },
     }
@@ -1798,6 +2394,135 @@ def aggregate_and_save_results(
     with open(results_dir / "labels.json", "w", encoding="utf-8") as f:
         json.dump(labels_map, f, indent=2, ensure_ascii=False)
     return metrics
+
+
+def execute_loso_fold(
+    args: argparse.Namespace,
+    labels: Sequence[str],
+    command_labels: Sequence[str],
+    samples: Sequence[Sample],
+    speakers: Sequence[str],
+    heldout_speaker: str,
+    negative_pools: NegativePools,
+):
+    """Train/evaluate one LOSO fold and save its checkpoint (reused by parallel runner)."""
+    speaker_fold_idx = speakers.index(heldout_speaker)
+    fold_seed = args.seed + speaker_fold_idx * 1009
+    set_seed(fold_seed)
+    heldout_pool = [s for s in samples if s.speaker == heldout_speaker]
+    train_pool = [s for s in samples if s.speaker != heldout_speaker]
+    explicit_val = (
+        [s.strip() for s in args.val_speakers.split(",") if s.strip()]
+        if args.val_speakers and args.val_mode == "speaker"
+        else None
+    )
+    train_samples, val_samples, val_speaker_names = split_validation_samples(
+        train_pool,
+        args.val_fraction,
+        mode=args.val_mode,
+        salt=args.val_split_salt,
+        explicit_speakers=explicit_val,
+    )
+    if args.max_samples_per_class:
+        train_samples = limit_samples_per_class(train_samples, args.max_samples_per_class)
+        val_samples = limit_samples_per_class(val_samples, args.max_samples_per_class)
+        heldout_pool = limit_samples_per_class(heldout_pool, args.max_samples_per_class)
+
+    trained_speakers = sorted({s.speaker for s in train_samples})
+    print(
+        f"\n=== Fold {speakers.index(heldout_speaker)+1}/{len(speakers)}: held-out speaker {heldout_speaker} ===\n"
+        f"train={len(train_samples)} commands ({len(trained_speakers)} speakers), "
+        f"val={len(val_samples)} commands (val speakers={val_speaker_names}, mode={args.val_mode}), "
+        f"heldout={len(heldout_pool)} commands + "
+        f"{len(negative_pools.eval)} negative eval items",
+        flush=True,
+    )
+    fold_args = copy.copy(args)
+    if args.warm_start_dir:
+        fold_warm_start = Path(args.warm_start_dir) / f"fold_{heldout_speaker}.pt"
+        if not fold_warm_start.is_file():
+            raise FileNotFoundError(
+                f"Per-fold warm-start checkpoint not found: {fold_warm_start}"
+            )
+        fold_args.warm_start = str(fold_warm_start)
+    result = train_single_model(
+        fold_args,
+        labels,
+        command_labels,
+        train_samples,
+        val_samples,
+        heldout_pool,
+        heldout_speaker,
+        trained_speakers,
+        negative_pools=negative_pools,
+        seed=fold_seed,
+        verbose_prefix=f"[{heldout_speaker}] ",
+    )
+    checkpoint_dir = Path(fold_args.checkpoint_dir)
+    ckpt_path = checkpoint_dir / f"fold_{heldout_speaker}.pt"
+    save_checkpoint(
+        ckpt_path,
+        result["model"],
+        result["best_state"],
+        fold_args,
+        labels,
+        heldout_speaker=heldout_speaker,
+        trained_speakers=trained_speakers,
+        best_epoch=result["best_epoch"],
+        best_val_acc=result["best_val_acc"],
+        best_val_loss=result["best_val_loss"],
+        seed=fold_seed,
+        best_val_score=result["best_val_score"],
+        warm_start_used=result["warm_start_used"],
+        state_type=result.get("selected_state_type", "raw"),
+        candidate_states=result.get("candidate_states"),
+        calibration=result.get("calibration"),
+    )
+    heldout_metrics = result["heldout_metrics"] or {}
+    fold_entry = {
+        "speaker": heldout_speaker,
+        "checkpoint": str(ckpt_path),
+        "best_epoch": result["best_epoch"],
+        "best_val_acc": result["best_val_acc"],
+        "best_val_loss": result["best_val_loss"],
+        "best_val_score": result["best_val_score"],
+        "selected_state_type": result.get("selected_state_type", "raw"),
+        "selected_epoch": result.get("selected_epoch", result["best_epoch"]),
+        "candidate_states": result.get("candidate_states"),
+        "raw_best_epoch": result.get("raw_best_epoch"),
+        "raw_best_val_score": result.get("raw_best_val_score"),
+        "ema_best_epoch": result.get("ema_best_epoch"),
+        "ema_best_val_score": result.get("ema_best_val_score"),
+        "soup_val_score": result.get("soup_val_score"),
+        "temperature": result.get("temperature"),
+        "calibration": result.get("calibration"),
+        "class_weighting": result.get("class_weighting"),
+        "class_weights": result.get("class_weights"),
+        "class_balanced_sampling": result.get("class_balanced_sampling"),
+        "warm_start_used": result["warm_start_used"],
+        "heldout_metrics": heldout_metrics,
+        "heldout_accuracy": heldout_metrics.get("accuracy"),
+        "heldout_loss": heldout_metrics.get("loss"),
+        "heldout_command_metrics": heldout_metrics.get("command_metrics"),
+        "heldout_negative_metrics_raw": heldout_metrics.get("negative_metrics_raw"),
+        "num_heldout": heldout_metrics.get("num_command_samples"),
+        "num_heldout_command": heldout_metrics.get("num_command_samples"),
+        "num_heldout_negative": heldout_metrics.get("num_negative_samples"),
+        "num_train": len(train_samples),
+        "num_val": len(val_samples),
+        "val_mode": args.val_mode,
+        "val_speakers": val_speaker_names,
+        "train_command_samples": result["train_command_samples"],
+        "train_negative_samples_per_epoch": result["train_negative_samples_per_epoch"],
+        "effective_negative_fraction": result["effective_negative_fraction"],
+        "trained_speakers": trained_speakers,
+        "history": result["history"],
+    }
+    return (
+        fold_entry,
+        result["heldout_command_predictions"],
+        result["heldout_negative_predictions"],
+    )
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -1905,10 +2630,75 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--bg-aug-snr-max-db", type=float, default=20.0)
     p.add_argument("--bg-aug-real-prob", type=float, default=0.75)
     # Optional warm-start from a 19-class checkpoint
-    p.add_argument("--warm-start", default=None, help="Existing 19-class checkpoint path")
+    p.add_argument("--warm-start", default=None, help="Existing 19-class checkpoint (expand to 20) or 20-class checkpoint (continue training)")
+    p.add_argument(
+        "--warm-start-dir",
+        default=None,
+        help="Directory containing per-fold checkpoints fold_<heldout_speaker>.pt for LOSO warm-start continuation",
+    )
     p.add_argument("--warm-start-lr", type=float, default=None)
     p.add_argument("--warm-start-lr-scale", type=float, default=0.25)
     p.add_argument("--final-checkpoint-name", default="final_all.pt")
+    # Step-1 single-model training options (all defaults preserve v2 behavior).
+    p.add_argument(
+        "--class-weighting",
+        choices=["none", "inverse", "effective"],
+        default="none",
+        help="Command-class CE weighting: none (v2), inverse frequency, or effective-number balanced",
+    )
+    p.add_argument("--effective-number-beta", type=float, default=0.999)
+    p.add_argument("--focal-gamma", type=float, default=0.0, help="Focal-loss gamma (0 = standard CE)")
+    p.add_argument(
+        "--class-balanced-sampling",
+        action="store_true",
+        help="Use weighted sampling with replacement to equalize command-class counts per epoch",
+    )
+    p.add_argument("--ema-decay", type=float, default=0.0, help="EMA decay (0 disables EMA)")
+    p.add_argument("--ema-start-epoch", type=int, default=1)
+    p.add_argument(
+        "--topk-avg",
+        type=int,
+        default=0,
+        help="Average the top-k raw checkpoints by inner-val score (0/1 disables model soup)",
+    )
+    p.add_argument(
+        "--model-select",
+        choices=["raw", "ema", "soup", "best"],
+        default="raw",
+        help="Which inner-validation-selected state to evaluate/save (default raw = v2 behavior)",
+    )
+    p.add_argument(
+        "--clean-prob",
+        type=float,
+        default=0.0,
+        help="Fraction of command training clips kept un-augmented",
+    )
+    p.add_argument(
+        "--aug-curriculum-epochs",
+        type=float,
+        default=0.0,
+        help="Linear augmentation ramp from --aug-curriculum-start to 1.0 over this many epochs (0 disables)",
+    )
+    p.add_argument("--aug-curriculum-start", type=float, default=0.2)
+    p.add_argument(
+        "--calibrate-temperature",
+        action="store_true",
+        help="Fit temperature scaling on speaker-disjoint inner validation (never held-out data)",
+    )
+    p.add_argument(
+        "--preload-waveforms",
+        action="store_true",
+        help="Cache decoded training waveforms in memory (I/O optimisation; no recipe change)",
+    )
+    p.add_argument(
+        "--fold-parallel",
+        type=int,
+        default=1,
+        help="Run LOSO folds in parallel worker subprocesses (default 1 = serial)",
+    )
+    p.add_argument("--fold-worker-threads", type=int, default=1)
+    p.add_argument("--fold-worker-num-workers", type=int, default=1)
+    p.add_argument("--fold-worker-output", default=None, help=argparse.SUPPRESS)
     return p
 
 
@@ -1995,6 +2785,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     negative_pools = limit_pools_for_smoke(full_pools, per_split=8) if args.smoke_test else full_pools
 
+    if args.fold_worker_output:
+        folds = parse_folds(args, speakers)
+        if len(folds) != 1:
+            raise ValueError(f"--fold-worker-output requires exactly one fold, got {folds}")
+        fold_entry, cmd_preds, neg_preds = execute_loso_fold(
+            args, labels, command_labels, samples, speakers, folds[0], negative_pools
+        )
+        with open(args.fold_worker_output, "wb") as fh:
+            pickle.dump((fold_entry, cmd_preds, neg_preds), fh)
+        return 0
+
     if args.train_all:
         set_seed(args.seed)
         explicit_val = (
@@ -2048,6 +2849,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             seed=seed,
             best_val_score=result["best_val_score"],
             warm_start_used=result["warm_start_used"],
+            state_type=result.get("selected_state_type", "raw"),
+            candidate_states=result.get("candidate_states"),
+            calibration=result.get("calibration"),
         )
         summary = {
             "checkpoint": str(ckpt_path),
@@ -2075,101 +2879,65 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     # LOSO / selected folds
     folds = parse_folds(args, speakers)
-    print(f"Fold(s) to run: {folds}")
+    print(f"Fold(s) to run: {folds}", flush=True)
     fold_results = []
     fold_command_predictions: List[Dict[str, object]] = []
     fold_negative_predictions_by_fold: Dict[str, List[Dict[str, object]]] = {}
-    for heldout_speaker in folds:
-        speaker_fold_idx = speakers.index(heldout_speaker)
-        fold_seed = args.seed + speaker_fold_idx * 1009
-        set_seed(fold_seed)
-        heldout_pool = [s for s in samples if s.speaker == heldout_speaker]
-        train_pool = [s for s in samples if s.speaker != heldout_speaker]
-        explicit_val = (
-            [s.strip() for s in args.val_speakers.split(",") if s.strip()]
-            if args.val_speakers and args.val_mode == "speaker"
-            else None
+    if args.fold_parallel and args.fold_parallel > 1 and len(folds) > 1:
+        tmp_root = tempfile.mkdtemp(
+            prefix="kws_loso_parallel_",
+            dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None,
         )
-        train_samples, val_samples, val_speaker_names = split_validation_samples(
-            train_pool,
-            args.val_fraction,
-            mode=args.val_mode,
-            salt=args.val_split_salt,
-            explicit_speakers=explicit_val,
-        )
-        if args.max_samples_per_class:
-            train_samples = limit_samples_per_class(train_samples, args.max_samples_per_class)
-            val_samples = limit_samples_per_class(val_samples, args.max_samples_per_class)
-            heldout_pool = limit_samples_per_class(heldout_pool, args.max_samples_per_class)
-
-        trained_speakers = sorted({s.speaker for s in train_samples})
         print(
-            f"\n=== Fold {speakers.index(heldout_speaker)+1}/{len(speakers)}: held-out speaker {heldout_speaker} ===\n"
-            f"train={len(train_samples)} commands ({len(trained_speakers)} speakers), "
-            f"val={len(val_samples)} commands (val speakers={val_speaker_names}, mode={args.val_mode}), "
-            f"heldout={len(heldout_pool)} commands + "
-            f"{len(negative_pools.eval)} negative eval items"
+            f"Running {len(folds)} fold(s) with --fold-parallel {args.fold_parallel} "
+            f"(worker threads={args.fold_worker_threads}, workers={args.fold_worker_num_workers})",
+            flush=True,
         )
-        result = train_single_model(
-            args,
-            labels,
-            command_labels,
-            train_samples,
-            val_samples,
-            heldout_pool,
-            heldout_speaker,
-            trained_speakers,
-            negative_pools=negative_pools,
-            seed=fold_seed,
-            verbose_prefix=f"[{heldout_speaker}] ",
-        )
-        ckpt_path = checkpoint_dir / f"fold_{heldout_speaker}.pt"
-        save_checkpoint(
-            ckpt_path,
-            result["model"],
-            result["best_state"],
-            args,
-            labels,
-            heldout_speaker=heldout_speaker,
-            trained_speakers=trained_speakers,
-            best_epoch=result["best_epoch"],
-            best_val_acc=result["best_val_acc"],
-            best_val_loss=result["best_val_loss"],
-            seed=fold_seed,
-            best_val_score=result["best_val_score"],
-            warm_start_used=result["warm_start_used"],
-        )
-        heldout_metrics = result["heldout_metrics"] or {}
-        fold_results.append(
-            {
-                "speaker": heldout_speaker,
-                "checkpoint": str(ckpt_path),
-                "best_epoch": result["best_epoch"],
-                "best_val_acc": result["best_val_acc"],
-                "best_val_loss": result["best_val_loss"],
-                "best_val_score": result["best_val_score"],
-                "warm_start_used": result["warm_start_used"],
-                "heldout_metrics": heldout_metrics,
-                "heldout_accuracy": heldout_metrics.get("accuracy"),
-                "heldout_loss": heldout_metrics.get("loss"),
-                "heldout_command_metrics": heldout_metrics.get("command_metrics"),
-                "heldout_negative_metrics_raw": heldout_metrics.get("negative_metrics_raw"),
-                "num_heldout": heldout_metrics.get("num_command_samples"),
-                "num_heldout_command": heldout_metrics.get("num_command_samples"),
-                "num_heldout_negative": heldout_metrics.get("num_negative_samples"),
-                "num_train": len(train_samples),
-                "num_val": len(val_samples),
-                "val_mode": args.val_mode,
-                "val_speakers": val_speaker_names,
-                "train_command_samples": result["train_command_samples"],
-                "train_negative_samples_per_epoch": result["train_negative_samples_per_epoch"],
-                "effective_negative_fraction": result["effective_negative_fraction"],
-                "trained_speakers": trained_speakers,
-                "history": result["history"],
-            }
-        )
-        fold_command_predictions.extend(result["heldout_command_predictions"])
-        fold_negative_predictions_by_fold[heldout_speaker] = result["heldout_negative_predictions"]
+        base_argv = list(sys.argv[1:]) if argv is None else list(argv)
+        # Remove any conflicting selection/results flags from base argv; they are overridden below.
+        def run_one(spk: str):
+            out_pkl = Path(tmp_root) / f"fold_{spk}.pkl"
+            fold_results_dir = Path(tmp_root) / f"results_{spk}"
+            cmd = [
+                sys.executable,
+                str(Path(__file__).resolve()),
+                *base_argv,
+                "--folds", "",
+                "--speaker", spk,
+                "--fold-parallel", "1",
+                "--results-dir", str(fold_results_dir),
+                "--threads", str(args.fold_worker_threads),
+                "--num-workers", str(args.fold_worker_num_workers),
+                "--fold-worker-output", str(out_pkl),
+            ]
+            proc = subprocess.run(cmd)
+            if proc.returncode != 0:
+                raise RuntimeError(f"Parallel fold {spk} failed with exit code {proc.returncode}")
+            with open(out_pkl, "rb") as fh:
+                return pickle.load(fh)
+
+        outputs: Dict[str, Tuple[Dict[str, object], list, list]] = {}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=int(args.fold_parallel)) as ex:
+            futures = {ex.submit(run_one, spk): spk for spk in folds}
+            for fut in concurrent.futures.as_completed(futures):
+                spk = futures[fut]
+                outputs[spk] = fut.result()
+        for spk in folds:
+            fold_entry, cmd_preds, neg_preds = outputs[spk]
+            fold_results.append(fold_entry)
+            fold_command_predictions.extend(cmd_preds)
+            fold_negative_predictions_by_fold[spk] = neg_preds
+        import shutil
+
+        shutil.rmtree(tmp_root, ignore_errors=True)
+    else:
+        for heldout_speaker in folds:
+            fold_entry, cmd_preds, neg_preds = execute_loso_fold(
+                args, labels, command_labels, samples, speakers, heldout_speaker, negative_pools
+            )
+            fold_results.append(fold_entry)
+            fold_command_predictions.extend(cmd_preds)
+            fold_negative_predictions_by_fold[heldout_speaker] = neg_preds
 
     metrics = aggregate_and_save_results(
         args,

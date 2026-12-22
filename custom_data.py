@@ -110,6 +110,10 @@ class AugmentConfig:
     # Feature-level mixup (handled in the training loop with soft targets).
     mixup_alpha: float = 0.0
     mixup_prob: float = 1.0
+    # Fraction of command training clips kept completely un-augmented.  This
+    # preserves clean examples even when stronger augmentation is enabled.
+    # Default 0.0 preserves the legacy v2 augmentation behaviour exactly.
+    clean_prob: float = 0.0
 
 
 def discover_samples(data_dir: os.PathLike | str) -> Tuple[List[str], List[Sample]]:
@@ -451,6 +455,7 @@ class KWSWaveDataset(Dataset):
         epoch: int = 0,
         precompute_features: bool = False,
         bg_augmenter=None,
+        preload_waveforms: bool = False,
     ):
         self.samples = list(samples)
         self.augment = augment
@@ -466,6 +471,12 @@ class KWSWaveDataset(Dataset):
         # BackgroundAugmenter drawing only from the fixed train negative pool.
         self.bg_augmenter = bg_augmenter if augment else None
         self.feature = LogMelFeature()
+        # Optional in-memory waveform cache for training (I/O optimisation only;
+        # the same deterministic augmentation draws are applied as without it).
+        self.preload_waveforms = bool(preload_waveforms and augment)
+        self._waveforms: Optional[List[torch.Tensor]] = None
+        if self.preload_waveforms:
+            self._waveforms = [load_wav_pcm16(s.path) for s in self.samples]
         # Optionally cache features for validation / test (no augmentation).
         self._cache: Optional[torch.Tensor] = None
         if precompute_features and not augment:
@@ -487,26 +498,42 @@ class KWSWaveDataset(Dataset):
             feat = self._cache[idx]
         else:
             s = self.samples[idx]
-            x = load_wav_pcm16(s.path)
+            x = (
+                self._waveforms[idx].clone()
+                if self._waveforms is not None
+                else load_wav_pcm16(s.path)
+            )
             if self.augment:
                 rng = np.random.default_rng(self.seed + self.epoch * 1_000_003 + idx * 97)
-                x = waveform_augment(
-                    x, rng, self.augment_cfg, self.noise_bank, self.rir_bank
+                # Keep a configurable fraction of samples clean.  The guard
+                # short-circuits when clean_prob == 0, preserving the exact
+                # RNG stream of the legacy v2 augmentation recipe.
+                keep_clean = (
+                    self.augment_cfg.enabled
+                    and self.augment_cfg.clean_prob > 0.0
+                    and rng.random() < self.augment_cfg.clean_prob
                 )
-                if (
-                    self.bg_augmenter is not None
-                    and self.augment_cfg.enabled
-                    and self.augment_cfg.bg_aug_prob > 0.0
-                    and rng.random() < self.augment_cfg.bg_aug_prob
-                ):
-                    noise = self.bg_augmenter.sample(rng, self.epoch)
-                    x = mix_background_at_snr(x, noise, rng, self.augment_cfg)
-                with torch.no_grad():
-                    feat = self.feature(x.unsqueeze(0)).squeeze(0)
-                if self.augment_cfg.vtlp_prob > 0.0:
-                    feat = apply_vtlp_feature(feat, rng, self.augment_cfg)
-                if self.augment_cfg.specaugment and rng.random() < self.augment_cfg.specaug_prob:
-                    feat = spec_augment_feature(feat, rng, self.augment_cfg)
+                if not keep_clean:
+                    x = waveform_augment(
+                        x, rng, self.augment_cfg, self.noise_bank, self.rir_bank
+                    )
+                    if (
+                        self.bg_augmenter is not None
+                        and self.augment_cfg.enabled
+                        and self.augment_cfg.bg_aug_prob > 0.0
+                        and rng.random() < self.augment_cfg.bg_aug_prob
+                    ):
+                        noise = self.bg_augmenter.sample(rng, self.epoch)
+                        x = mix_background_at_snr(x, noise, rng, self.augment_cfg)
+                    with torch.no_grad():
+                        feat = self.feature(x.unsqueeze(0)).squeeze(0)
+                    if self.augment_cfg.vtlp_prob > 0.0:
+                        feat = apply_vtlp_feature(feat, rng, self.augment_cfg)
+                    if self.augment_cfg.specaugment and rng.random() < self.augment_cfg.specaug_prob:
+                        feat = spec_augment_feature(feat, rng, self.augment_cfg)
+                else:
+                    with torch.no_grad():
+                        feat = self.feature(x.unsqueeze(0)).squeeze(0)
             else:
                 with torch.no_grad():
                     feat = self.feature(x.unsqueeze(0)).squeeze(0)

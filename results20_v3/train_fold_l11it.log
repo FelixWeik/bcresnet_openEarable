@@ -1,0 +1,72 @@
+Loading and validating command dataset...
+Dataset OK: 1450 files, 19 command classes, 11 speakers: ['a10og', 'c12zc', 'e06ar', 'i08uu', 'l04ac', 'l11it', 'o08ea', 'r09aa', 'r10uo', 'u07ua', 'v01na']
+Labels (19 sorted command folders -> 0..18, plus class 19):
+   0: 01_Trigger photo
+   1: 02_Autofocus
+   2: 03_Move right
+   3: 04_Move left
+   4: 05_Move forward
+   5: 06_Move backward
+   6: 07_Zoom in
+   7: 08_Zoom out
+   8: 09_Focus in
+   9: 10_Focus out
+  10: 11_Stop movement
+  11: 12_Reduce illumination
+  12: 13_Increase illumination
+  13: 14_Illumination on
+  14: 15_Illumination off
+  15: 16_Fluorescence on
+  16: 17_Fluorescence off
+  17: 18_Video on
+  18: 19_Video off
+  19: 20_No_Command
+Preparing/loading cached background-noise windows...
+Negative pools: train=1711 (real=941, synth=770), val=244 (real=134, synth=110), eval=491 (real=270, synth=221); disjoint=True
+
+=== Fold 6/11: held-out speaker l11it ===
+train=1187 commands (9 speakers), val=132 commands (val speakers=['i08uu'], mode=speaker), heldout=131 commands + 491 negative eval items
+[warm-start] loaded 195 tensors from checkpoints20_v2/fold_l11it.pt (20-class continuation)
+[l11it] warm-start initial state: val_loss=0.7191 val_cmd_acc=0.4394 val_score=0.5965
+[l11it] train samples/epoch=1249 (1187 commands + 62 negatives; effective negative fraction=0.0496)
+[l11it] epoch 1/40 train_loss=1.3092 train_acc=0.6717 val_loss=0.7716 val_cmd_acc=0.3939 val_cmd_f1=0.3697 val_neg_rej=0.9877 val_score=0.5648 (13.1s)
+[l11it] epoch 2/40 train_loss=1.3813 train_acc=0.6493 val_loss=0.7084 val_cmd_acc=0.4318 val_cmd_f1=0.3949 val_neg_rej=0.9959 val_score=0.5900 (13.9s)
+[l11it] epoch 3/40 train_loss=1.3784 train_acc=0.6349 val_loss=0.7461 val_cmd_acc=0.3561 val_cmd_f1=0.3242 val_neg_rej=1.0000 val_score=0.5397 (13.0s)
+[l11it] epoch 4/40 train_loss=1.3889 train_acc=0.6509 val_loss=0.7048 val_cmd_acc=0.4318 val_cmd_f1=0.4020 val_neg_rej=0.9959 val_score=0.5921 (13.3s)
+[l11it] epoch 5/40 train_loss=1.3579 train_acc=0.6213 val_loss=0.7748 val_cmd_acc=0.3485 val_cmd_f1=0.3081 val_neg_rej=0.9877 val_score=0.5281 (13.3s)
+[l11it] epoch 6/40 train_loss=1.3735 train_acc=0.6509 val_loss=0.7822 val_cmd_acc=0.3030 val_cmd_f1=0.2804 val_neg_rej=0.9877 val_score=0.5017 (13.7s)
+[l11it] epoch 7/40 train_loss=1.3620 train_acc=0.6461 val_loss=0.8188 val_cmd_acc=0.3106 val_cmd_f1=0.2732 val_neg_rej=1.0000 val_score=0.5062 (13.7s)
+[l11it] epoch 8/40 train_loss=1.3595 train_acc=0.6381 val_loss=0.7418 val_cmd_acc=0.3333 val_cmd_f1=0.2925 val_neg_rej=0.9959 val_score=0.5199 (13.8s)
+[l11it] epoch 9/40 train_loss=1.3508 train_acc=0.6653 val_loss=0.7824 val_cmd_acc=0.3485 val_cmd_f1=0.2994 val_neg_rej=0.9959 val_score=0.5280 (13.2s)
+[l11it] epoch 10/40 train_loss=1.3234 train_acc=0.6645 val_loss=0.7372 val_cmd_acc=0.3409 val_cmd_f1=0.2987 val_neg_rej=1.0000 val_score=0.5260 (13.3s)
+[l11it] epoch 11/40 train_loss=1.3703 train_acc=0.6509 val_loss=0.8312 val_cmd_acc=0.3409 val_cmd_f1=0.2718 val_neg_rej=0.9877 val_score=0.5142 (13.2s)
+[l11it] epoch 12/40 train_loss=1.3505 train_acc=0.6557 val_loss=0.7108 val_cmd_acc=0.4242 val_cmd_f1=0.3800 val_neg_rej=0.9959 val_score=0.5825 (13.4s)
+[l11it] epoch 13/40 train_loss=1.2892 train_acc=0.6621 val_loss=0.8046 val_cmd_acc=0.4091 val_cmd_f1=0.3747 val_neg_rej=0.9959 val_score=0.5748 (13.5s)
+[l11it] epoch 14/40 train_loss=1.2795 train_acc=0.6661 val_loss=0.7776 val_cmd_acc=0.4394 val_cmd_f1=0.4096 val_neg_rej=1.0000 val_score=0.5986 (13.5s)
+[l11it] epoch 15/40 train_loss=1.2978 train_acc=0.6645 val_loss=0.7520 val_cmd_acc=0.3939 val_cmd_f1=0.3745 val_neg_rej=0.9959 val_score=0.5687 (13.2s)
+[l11it] epoch 16/40 train_loss=1.2916 train_acc=0.6805 val_loss=0.7120 val_cmd_acc=0.3712 val_cmd_f1=0.3285 val_neg_rej=1.0000 val_score=0.5470 (13.5s)
+[l11it] epoch 17/40 train_loss=1.2870 train_acc=0.6597 val_loss=0.7558 val_cmd_acc=0.3485 val_cmd_f1=0.3174 val_neg_rej=0.9959 val_score=0.5334 (12.8s)
+[l11it] epoch 18/40 train_loss=1.2972 train_acc=0.6645 val_loss=0.7327 val_cmd_acc=0.3561 val_cmd_f1=0.3272 val_neg_rej=0.9959 val_score=0.5394 (13.1s)
+[l11it] epoch 19/40 train_loss=1.2962 train_acc=0.6693 val_loss=0.6521 val_cmd_acc=0.4848 val_cmd_f1=0.4457 val_neg_rej=0.9877 val_score=0.6240 (13.3s)
+[l11it] epoch 20/40 train_loss=1.2677 train_acc=0.7014 val_loss=0.7778 val_cmd_acc=0.3864 val_cmd_f1=0.3584 val_neg_rej=0.9959 val_score=0.5608 (13.3s)
+[l11it] epoch 21/40 train_loss=1.2595 train_acc=0.7006 val_loss=0.6918 val_cmd_acc=0.4015 val_cmd_f1=0.3759 val_neg_rej=0.9959 val_score=0.5722 (13.3s)
+[l11it] epoch 22/40 train_loss=1.2301 train_acc=0.6910 val_loss=0.6283 val_cmd_acc=0.5227 val_cmd_f1=0.4803 val_neg_rej=0.9877 val_score=0.6495 (12.8s)
+[l11it] epoch 23/40 train_loss=1.2204 train_acc=0.7166 val_loss=0.7000 val_cmd_acc=0.4015 val_cmd_f1=0.3682 val_neg_rej=0.9959 val_score=0.5698 (13.9s)
+[l11it] epoch 24/40 train_loss=1.2216 train_acc=0.7006 val_loss=0.7158 val_cmd_acc=0.4167 val_cmd_f1=0.3736 val_neg_rej=0.9918 val_score=0.5763 (13.4s)
+[l11it] epoch 25/40 train_loss=1.2028 train_acc=0.7030 val_loss=0.6435 val_cmd_acc=0.4621 val_cmd_f1=0.4216 val_neg_rej=1.0000 val_score=0.6113 (13.4s)
+[l11it] epoch 26/40 train_loss=1.2359 train_acc=0.6990 val_loss=0.7531 val_cmd_acc=0.4242 val_cmd_f1=0.3939 val_neg_rej=0.9713 val_score=0.5793 (13.1s)
+[l11it] epoch 27/40 train_loss=1.2103 train_acc=0.7070 val_loss=0.6618 val_cmd_acc=0.4091 val_cmd_f1=0.3660 val_neg_rej=0.9959 val_score=0.5722 (13.0s)
+[l11it] epoch 28/40 train_loss=1.2079 train_acc=0.7014 val_loss=0.6969 val_cmd_acc=0.3939 val_cmd_f1=0.3682 val_neg_rej=1.0000 val_score=0.5680 (13.6s)
+[l11it] epoch 29/40 train_loss=1.2125 train_acc=0.7118 val_loss=0.7113 val_cmd_acc=0.3939 val_cmd_f1=0.3708 val_neg_rej=0.9959 val_score=0.5676 (13.4s)
+[l11it] epoch 30/40 train_loss=1.1883 train_acc=0.7166 val_loss=0.7063 val_cmd_acc=0.4242 val_cmd_f1=0.3882 val_neg_rej=0.9959 val_score=0.5849 (13.3s)
+[l11it] epoch 31/40 train_loss=1.2097 train_acc=0.7150 val_loss=0.7007 val_cmd_acc=0.4394 val_cmd_f1=0.4175 val_neg_rej=0.9959 val_score=0.5998 (13.3s)
+[l11it] epoch 32/40 train_loss=1.2175 train_acc=0.7198 val_loss=0.6814 val_cmd_acc=0.4091 val_cmd_f1=0.3741 val_neg_rej=0.9959 val_score=0.5746 (13.2s)
+[l11it] epoch 33/40 train_loss=1.1721 train_acc=0.7230 val_loss=0.6879 val_cmd_acc=0.4167 val_cmd_f1=0.3849 val_neg_rej=0.9959 val_score=0.5809 (14.0s)
+[l11it] epoch 34/40 train_loss=1.1781 train_acc=0.7254 val_loss=0.6814 val_cmd_acc=0.4091 val_cmd_f1=0.3793 val_neg_rej=0.9959 val_score=0.5762 (13.4s)
+[l11it] epoch 35/40 train_loss=1.1977 train_acc=0.7070 val_loss=0.6883 val_cmd_acc=0.4394 val_cmd_f1=0.4137 val_neg_rej=0.9959 val_score=0.5986 (13.0s)
+[l11it] epoch 36/40 train_loss=1.2011 train_acc=0.7198 val_loss=0.7324 val_cmd_acc=0.3939 val_cmd_f1=0.3624 val_neg_rej=0.9877 val_score=0.5626 (13.3s)
+[l11it] epoch 37/40 train_loss=1.1954 train_acc=0.6998 val_loss=0.6773 val_cmd_acc=0.4242 val_cmd_f1=0.3944 val_neg_rej=0.9918 val_score=0.5856 (13.3s)
+[l11it] epoch 38/40 train_loss=1.1704 train_acc=0.7230 val_loss=0.7204 val_cmd_acc=0.3712 val_cmd_f1=0.3424 val_neg_rej=1.0000 val_score=0.5512 (13.8s)
+[l11it] epoch 39/40 train_loss=1.2218 train_acc=0.7110 val_loss=0.7142 val_cmd_acc=0.3788 val_cmd_f1=0.3480 val_neg_rej=0.9959 val_score=0.5547 (13.0s)
+[l11it] epoch 40/40 train_loss=1.1459 train_acc=0.7398 val_loss=0.6760 val_cmd_acc=0.4394 val_cmd_f1=0.4103 val_neg_rej=0.9918 val_score=0.5964 (13.4s)
+[l11it] held-out speaker l11it: command_acc=0.6336 command_macro_f1=0.5932 neg_rejection=0.9939 state=raw@22 n_cmd=131 n_neg=491

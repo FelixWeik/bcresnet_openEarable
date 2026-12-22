@@ -1,0 +1,44 @@
+{
+  "name": "screen_continue40_v2_e80",
+  "folds": [
+    "c12zc",
+    "o08ea",
+    "v01na"
+  ],
+  "results_dir": "results20_v3/experiments/screen_continue40_v2_e80",
+  "checkpoint_dir": "checkpoints20_v3/experiments/screen_continue40_v2_e80",
+  "fold_overrides": {
+    "c12zc": {
+      "--warm-start": "checkpoints20_v2/fold_c12zc.pt"
+    },
+    "o08ea": {
+      "--warm-start": "checkpoints20_v2/fold_o08ea.pt"
+    },
+    "v01na": {
+      "--warm-start": "checkpoints20_v2/fold_v01na.pt"
+    }
+  },
+  "argv": [
+    "--epochs",
+    "40",
+    "--batch-size",
+    "32",
+    "--lr",
+    "0.02",
+    "--bf16",
+    "--val-mode",
+    "speaker",
+    "--val-fraction",
+    "0.10",
+    "--negative-fraction",
+    "0.05",
+    "--seed",
+    "42",
+    "--warm-start-lr-scale",
+    "0.25"
+  ],
+  "worker_threads": 4,
+  "worker_num_workers": 4,
+  "max_concurrent": 2,
+  "clean_thread_env": true
+}

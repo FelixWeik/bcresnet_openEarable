@@ -1,0 +1,80 @@
+{
+  "name": "final_continue40_v2_e80",
+  "folds": [
+    "a10og",
+    "c12zc",
+    "e06ar",
+    "i08uu",
+    "l04ac",
+    "l11it",
+    "o08ea",
+    "r09aa",
+    "r10uo",
+    "u07ua",
+    "v01na"
+  ],
+  "results_dir": "results20_v3",
+  "checkpoint_dir": "checkpoints20_v3",
+  "fold_overrides": {
+    "a10og": {
+      "--warm-start": "checkpoints20_v2/fold_a10og.pt"
+    },
+    "c12zc": {
+      "--warm-start": "checkpoints20_v2/fold_c12zc.pt"
+    },
+    "e06ar": {
+      "--warm-start": "checkpoints20_v2/fold_e06ar.pt"
+    },
+    "i08uu": {
+      "--warm-start": "checkpoints20_v2/fold_i08uu.pt"
+    },
+    "l04ac": {
+      "--warm-start": "checkpoints20_v2/fold_l04ac.pt"
+    },
+    "l11it": {
+      "--warm-start": "checkpoints20_v2/fold_l11it.pt"
+    },
+    "o08ea": {
+      "--warm-start": "checkpoints20_v2/fold_o08ea.pt"
+    },
+    "r09aa": {
+      "--warm-start": "checkpoints20_v2/fold_r09aa.pt"
+    },
+    "r10uo": {
+      "--warm-start": "checkpoints20_v2/fold_r10uo.pt"
+    },
+    "u07ua": {
+      "--warm-start": "checkpoints20_v2/fold_u07ua.pt"
+    },
+    "v01na": {
+      "--warm-start": "checkpoints20_v2/fold_v01na.pt"
+    }
+  },
+  "argv": [
+    "--epochs",
+    "40",
+    "--batch-size",
+    "32",
+    "--lr",
+    "0.02",
+    "--bf16",
+    "--val-mode",
+    "speaker",
+    "--val-fraction",
+    "0.10",
+    "--negative-fraction",
+    "0.05",
+    "--seed",
+    "42",
+    "--warm-start-lr-scale",
+    "0.25",
+    "--calibrate-temperature",
+    "--warm-start-dir",
+    "checkpoints20_v2"
+  ],
+  "worker_threads": 4,
+  "worker_num_workers": 4,
+  "max_concurrent": 2,
+  "clean_thread_env": true,
+  "warm_start_dir": "checkpoints20_v2"
+}

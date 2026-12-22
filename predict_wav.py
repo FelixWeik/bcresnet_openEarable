@@ -95,6 +95,14 @@ def default_threshold(
                 model_path.parent / "metrics.json",
             ]
         )
+    if num_classes == 20 and model_path is not None and "v3" in str(model_path):
+        candidates.extend(
+            [
+                Path("exports20_v3/export_manifest.json"),
+                Path("exports20_v3/metrics.json"),
+                Path("results20_v3/metrics.json"),
+            ]
+        )
     if num_classes == 20:
         candidates.extend(
             [
