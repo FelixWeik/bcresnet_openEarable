@@ -1,0 +1,22 @@
+{
+  "0": "01_Trigger photo",
+  "1": "02_Autofocus",
+  "2": "03_Move right",
+  "3": "04_Move left",
+  "4": "05_Move forward",
+  "5": "06_Move backward",
+  "6": "07_Zoom in",
+  "7": "08_Zoom out",
+  "8": "09_Focus in",
+  "9": "10_Focus out",
+  "10": "11_Stop movement",
+  "11": "12_Reduce illumination",
+  "12": "13_Increase illumination",
+  "13": "14_Illumination on",
+  "14": "15_Illumination off",
+  "15": "16_Fluorescence on",
+  "16": "17_Fluorescence off",
+  "17": "18_Video on",
+  "18": "19_Video off",
+  "19": "20_No_Command"
+}

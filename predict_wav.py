@@ -49,6 +49,10 @@ def load_labels(
         candidates.append(model_path.parent / "labels.json")
     candidates.extend(
         [
+            Path("results20_v4/labels.json"),
+            Path("exports20_v4/labels.json"),
+            Path("results20_v3/labels.json"),
+            Path("exports20_v3/labels.json"),
             Path("results20_v2/labels.json"),
             Path("exports20_v2/labels.json"),
             Path("results20/labels.json"),
@@ -78,7 +82,7 @@ def load_labels(
     if fallback is not None:
         return fallback
     raise FileNotFoundError(
-        "labels.json not found; pass --labels or ensure exports20_v2/labels.json, exports20/labels.json or exports/labels.json exists."
+        "labels.json not found; pass --labels or ensure an exports20*/labels.json or labels.json exists."
     )
 
 
@@ -93,6 +97,14 @@ def default_threshold(
             [
                 model_path.parent / "export_manifest.json",
                 model_path.parent / "metrics.json",
+            ]
+        )
+    if num_classes == 20 and model_path is not None and "v4" in str(model_path):
+        candidates.extend(
+            [
+                Path("exports20_v4/export_manifest.json"),
+                Path("exports20_v4/metrics.json"),
+                Path("results20_v4/metrics.json"),
             ]
         )
     if num_classes == 20 and model_path is not None and "v3" in str(model_path):

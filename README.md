@@ -48,31 +48,34 @@ This repository contains a complete training, LOSO evaluation, inference and
 Android export pipeline for the German keyword-spotting dataset under
 `data/Snippets_3s_16k` (3 s, mono, 16 kHz, PCM16 WAVs).
 
-The current **20-class v3** model keeps the existing 19 command labels at
+The current **20-class v4** model keeps the existing 19 command labels at
 indices `0..18` in sorted folder order and adds index `19` named
 **`20_No_Command`** (silence / background noise / no-command). It uses the
-updated **speaker-disjoint validation** protocol (`--val-mode speaker`) and the
-legacy/default augmentation recipe. v3 is a single model trained as a 40-epoch
-second cosine-cycle continuation of the preserved v2 models (initial checkpoint
-retained as an epoch-0 inner-validation candidate), not an ensemble or
-distillation. Class 19 is trained from real background-noise windows cut from
+**speaker-disjoint validation** protocol (`--val-mode speaker`). v4 is a single
+complete 20-class model trained as a 20-epoch continuation of the v3 all-speaker
+checkpoint with targeted weak-class oversampling (`11_Stop movement=4`,
+`01_Trigger photo=2`, `08_Zoom out=2`) and mild realistic augmentation applied
+globally to all command classes (initial v3 state retained as an epoch-0
+inner-validation candidate); it is not an ensemble or distillation. Class 19
+is trained from real background-noise windows cut from
 `data/NeuroOP_Geräusche_echt_241111.m4a` (deterministic 70/10/20
 train/val/held-out split) plus deterministic low-level synthetic white/pink
-noise. There is **no separate out-of-vocabulary (OOV) speech corpus**: the
-model was **not** trained on OOV speech; unknown speech rejection relies on the
-confidence threshold.
+noise. No TTS/external speech was used. There is **no separate out-of-vocabulary
+(OOV) speech corpus**: the model was **not** trained on OOV speech; unknown
+speech rejection relies on the confidence threshold.
 
-Current v3 outputs live in **`results20_v3/`, `checkpoints20_v3/`, and
-`exports20_v3/`** (`bcresnet20_v3.onnx` / `bcresnet20_v3.tflite`). Earlier
-artifacts are preserved untouched for comparison: the **v2 20-class** model in
+Current v4 outputs live in **`results20_v4/`, `checkpoints20_v4/`, and
+`exports20_v4/`** (`bcresnet20_v4.onnx` / `bcresnet20_v4.tflite`). Earlier
+artifacts are preserved untouched for comparison: the **v3 20-class** model in
+`results20_v3/`, `checkpoints20_v3/`, `exports20_v3/` (raw command accuracy
+52.69 %, macro F1 0.5122, threshold 0.48), the **v2 20-class** model in
 `results20_v2/`, `checkpoints20_v2/`, `exports20_v2/` (raw command accuracy
 50.07 %, macro F1 0.4891), the **19-class baseline** in `results/`,
 `checkpoints/`, `exports/` (LOSO accuracy 48.28 %, macro F1 0.4806, recommended
 threshold 0.59, 1,450 evaluated command samples), and the **legacy 20-class v1**
 model in `results20/`, `checkpoints20/`, `exports20/` (trained with the old
-sample-hash validation split). The Flutter app was not modified and still
-references `bcresnet19`; wiring the new model is a maintainer step documented in
-`exports20_v3/EXPORT.md`.
+sample-hash validation split). The NeuroClutch Flutter app has been updated to
+bundle the v4 TFLite asset and threshold `0.46`.
 
 ```bash
 # One-time noise preprocessing: GStreamer M4A -> cached 16 kHz mono PCM16 WAV,
@@ -82,32 +85,47 @@ references `bcresnet19`; wiring the new model is a maintainer step documented in
 # Fast CPU smoke test using real and synthetic negatives
 .venv/bin/python train_custom.py --smoke-test
 
-# Full 11-fold v3 leave-one-speaker-out evaluation: 40-epoch continuation from
-# the preserved v2 per-fold checkpoints via --warm-start-dir
+# Full 11-fold v4 leave-one-speaker-out evaluation: 20-epoch continuation from
+# the preserved v3 per-fold checkpoints via --warm-start-dir
 .venv/bin/python train_custom.py \
-  --folds a10og,c12zc,e06ar,i08uu,l04ac,l11it,o08ea,r09aa,r10uo,u07ua,v01na \
-  --epochs 40 --batch-size 32 --num-workers 4 --threads 4 \
+  --epochs 20 --batch-size 32 --num-workers 4 --threads 4 \
   --lr 0.02 --bf16 --val-mode speaker --val-fraction 0.10 \
   --negative-fraction 0.05 --seed 42 --tau 1.0 \
-  --warm-start-dir checkpoints20_v2 --warm-start-lr-scale 0.25 \
+  --warm-start-dir checkpoints20_v3 --warm-start-lr-scale 0.25 \
   --calibrate-temperature \
-  --results-dir results20_v3 --checkpoint-dir checkpoints20_v3
+  --class-oversample '11_Stop movement=4' \
+  --class-oversample '01_Trigger photo=2' \
+  --class-oversample '08_Zoom out=2' \
+  --pitch-prob 0.3 --pitch-semitones-min -1.5 --pitch-semitones-max 1.5 \
+  --vtlp-prob 0.2 --vtlp-alpha-min 0.95 --vtlp-alpha-max 1.05 \
+  --rir-prob 0.15 --rir-rt60-min 0.1 --rir-rt60-max 0.4 \
+  --rir-wet-min 0.05 --rir-wet-max 0.2 \
+  --eq-prob 0.2 --eq-tilt-min -1.5 --eq-tilt-max 1.5 \
+  --results-dir results20_v4 --checkpoint-dir checkpoints20_v4
 
-# Final v3 all-speaker deployment model (same speaker-disjoint split as v2)
-.venv/bin/python train_custom.py --train-all --epochs 40 --batch-size 32 \
+# Final v4 all-speaker deployment model (same speaker-disjoint split as v2/v3)
+.venv/bin/python train_custom.py --train-all --epochs 20 --batch-size 32 \
   --num-workers 4 --threads 4 --lr 0.02 --bf16 --val-mode speaker --val-fraction 0.10 \
   --negative-fraction 0.05 --seed 42 --tau 1.0 \
-  --warm-start checkpoints20_v2/final_all.pt --warm-start-lr-scale 0.25 \
+  --warm-start checkpoints20_v3/final_all.pt --warm-start-lr-scale 0.25 \
   --calibrate-temperature \
-  --results-dir results20_v3 --checkpoint-dir checkpoints20_v3
-.venv/bin/python export_models.py --checkpoint checkpoints20_v3/final_all.pt \
-  --results-dir results20_v3 --output-dir exports20_v3 \
-  --onnx-name bcresnet20_v3.onnx --tflite-name bcresnet20_v3.tflite
+  --class-oversample '11_Stop movement=4' \
+  --class-oversample '01_Trigger photo=2' \
+  --class-oversample '08_Zoom out=2' \
+  --pitch-prob 0.3 --pitch-semitones-min -1.5 --pitch-semitones-max 1.5 \
+  --vtlp-prob 0.2 --vtlp-alpha-min 0.95 --vtlp-alpha-max 1.05 \
+  --rir-prob 0.15 --rir-rt60-min 0.1 --rir-rt60-max 0.4 \
+  --rir-wet-min 0.05 --rir-wet-max 0.2 \
+  --eq-prob 0.2 --eq-tilt-min -1.5 --eq-tilt-max 1.5 \
+  --results-dir results20_v4 --checkpoint-dir checkpoints20_v4
+.venv/bin/python export_models.py --checkpoint checkpoints20_v4/final_all.pt \
+  --results-dir results20_v4 --output-dir exports20_v4 \
+  --onnx-name bcresnet20_v4.onnx --tflite-name bcresnet20_v4.tflite
 ```
 
-The preserved v2 full-LOSO/final/export commands are documented in
-`exports20_v2/EXPORT.md`; v2 behavior remains the default when no new flags are
-passed.
+The preserved v3 and v2 full-LOSO/final/export commands are documented in
+`exports20_v3/EXPORT.md` and `exports20_v2/EXPORT.md`; v2/v3 behavior remains
+the default when no new flags are passed.
 
 Useful options: `--speaker o08ea` / `--folds o08ea,c12zc` to run selected LOSO
 folds, `--train-all`, `--smoke-test`, `--negative-fraction` (default 0.05;
@@ -121,6 +139,7 @@ folds, `--train-all`, `--smoke-test`, `--negative-fraction` (default 0.05;
 `--results-dir`, `--checkpoint-dir`, and `--threshold` in `predict_wav.py`.
 Step-1 single-model options (all default-off / v2-neutral): `--class-weighting
 {none,inverse,effective}`, `--effective-number-beta`, `--class-balanced-sampling`,
+`--class-oversample LABEL_OR_INDEX=FACTOR` (repeatable; v4 targeted oversampling),
 `--focal-gamma`, `--ema-decay`, `--ema-start-epoch`, `--topk-avg`,
 `--model-select {raw,best}`, `--clean-prob`, `--aug-curriculum-epochs`,
 `--aug-curriculum-start`, `--calibrate-temperature`, `--preload-waveforms`, and
@@ -193,7 +212,10 @@ use `--val-mode speaker` for new model selection; the checked-in
 validation and the default augmentation recipe. Exploratory
 strong/moderate extended-augmentation diagnostics on fold `c12zc`
 underfit/underperformed and are preserved in `results20_v2/diagnostics/`; they
-were not selected for the v2 or v3 full run.
+were not selected for the v2 or v3 full run. The v4 step applies only a mild
+global extended-augmentation recipe together with weak-class oversampling
+(`results20_v4/STEP2_REPORT.md`); with no new flags the v2/v3 default recipe is
+unchanged.
 
 `predict_wav.py` auto-detects 19-class vs 20-class models.  For a 20-class
 model it computes softmax over all 20 logits; argmax `19` (`20_No_Command`) is
@@ -201,9 +223,9 @@ always rejected as silence/background/no-command, otherwise the top-1 command
 is accepted only if its probability is >= the tuned threshold (else rejected as
 uncertain / ask to repeat).  It supports `--json` and configurable thresholds.
 
-Outputs (current v3):
+Outputs (current v4):
 
-- `results20_v3/`: `metrics.json` (20-class, 19-command-only, negative
+- `results20_v4/`: `metrics.json` (20-class, 19-command-only, negative
   rejection/FAR raw + thresholded, per-source/kind negative breakdown,
   per-speaker and per-command metrics, threshold sweep, temperature calibration
   diagnostics, baseline comparison, rare-class warnings), `labels.json`
@@ -211,17 +233,17 @@ Outputs (current v3):
   `confusion_matrix_commands.csv/png`, `out_of_fold_predictions.csv`
   (`prob_0`..`prob_19`), per-fold histories in `folds/`, dataset validation,
   negative pool/split metadata (`negative_pool.json`, `negative_split.csv`),
-  `final_train_summary.json`, `experiment_spec.json`, `commands.txt`,
-  `STEP1_REPORT.md` (step-1 experiment log, v3-vs-v2 comparison and step-4
-  recommendation), and completed screening experiments under `experiments/`.
-- `checkpoints20_v3/`: best continuation checkpoint per speaker fold
-  (`fold_<speaker>.pt`) and the final all-speaker continuation model
-  (`final_all.pt`); all record `num_classes=20`, 20 labels including
-  `20_No_Command`, and `val_mode=speaker` validation metadata where applicable.
-- `exports20_v3/`: `bcresnet20_v3.onnx`, `bcresnet20_v3.tflite`, `labels.json`,
+  `final_train_summary.json`, `final_experiment_spec.json`, `commands.txt`,
+  `STEP2_REPORT.md` (targeted augmentation experiment log and v4 decision), and
+  completed screening/full runs under `experiments/`.
+- `checkpoints20_v4/`: final all-speaker continuation model (`final_all.pt`)
+  with `num_classes=20`, 20 labels including `20_No_Command`, and
+  `val_mode=speaker` validation metadata.
+- `exports20_v4/`: `bcresnet20_v4.onnx`, `bcresnet20_v4.tflite`, `labels.json`,
   `export_manifest.json`, `metrics.json`, confusion matrix artifacts,
   `onnx2tf.log`, `EXPORT.md`.
-- Preserved earlier artifacts: v2 20-class stays in `results20_v2/`,
+- Preserved earlier artifacts: v3 20-class stays in `results20_v3/`,
+  `checkpoints20_v3/`, `exports20_v3/`; v2 20-class stays in `results20_v2/`,
   `checkpoints20_v2/`, `exports20_v2/`; the 19-class baseline stays in
   `results/`, `checkpoints/`, `exports/`, and root `EXPORT.md`; the legacy
   20-class v1 model stays in `results20/`, `checkpoints20/`, `exports20/`, and
@@ -230,7 +252,7 @@ Outputs (current v3):
 `train_custom.py` validates the command loader (sorted class folder ordering,
 1,450 WAVs, 48,000 samples each, 11 speakers, manifest consistency) before
 training and uses `soundfile` for WAV decoding (never `torchaudio.load()`).
-Reported metrics are always on speaker-disjoint LOSO folds; in v2 and v3 the
+Reported metrics are always on speaker-disjoint LOSO folds; in v2, v3 and v4 the
 inner validation is also speaker-disjoint (one training-pool speaker
 deterministically held out from checkpoint selection, plus the fixed validation
 noise pool).
@@ -238,6 +260,44 @@ Balanced checkpoint selection combines command accuracy, command macro F1 and
 negative rejection.  Hard data limitations: no OOV speech corpus, only one real
 background-noise recording, synthetic white/pink noise is not a substitute for
 real device/OR data, and only 11 speakers with limited phrase variants.
+
+### 20-class v4 results summary (full LOSO, speaker-disjoint validation, 5% negatives, 20-epoch targeted-augmentation continuation from v3)
+
+- 20-class overall LOSO accuracy **65.89%**, macro F1 **0.5643** (includes
+  class 19; 1,450 commands + 491 fixed held-out negatives).
+- 19-command-only raw accuracy **54.76%**, macro F1 **0.5429** (v3: 52.69% /
+  0.5122; delta +2.07 pp / +0.0307). Only 2/1450 commands (0.14%) were argmax
+  class 19 (v3: 17). A 20-epoch no-augmentation continuation control reached
+  55.10% / 0.5396, so most aggregate gain over v3 is extra training; the
+  targeted recipe adds +0.0033 macro F1 over control and the larger weak-class
+  gains.
+- Held-out negative rejection raw argmax **98.78%**, FAR **1.22%** (6/491
+  accepted; real_bg 97.78% / FAR 2.22%, synthetic white/pink 100%), one more
+  false accept than v3/control. At the recommended threshold, negative
+  rejection is 100% / FAR 0%.
+- Recommended OOF threshold **0.46**: command coverage 53.4%, accepted-command
+  accuracy 75.32%, thresholded command accuracy **40.21%**, thresholded command
+  macro F1 **0.5111**; command rejections 676/1450 (2 class-19 argmax + 674
+  below threshold).
+- Weak-class gains: `11_Stop movement` raw recall/F1 22.73%/0.2778 ->
+  **59.09%/0.4561**, thresholded recall 13.64% -> **40.91%**;
+  `01_Trigger photo` raw recall 28.79% -> **46.97%** (F1 0.3040 -> 0.3669,
+  thresholded recall 9.09% -> 18.18%); `08_Zoom out` raw recall 29.09% ->
+  **40.00%** (F1 0.3951 -> 0.4783, thresholded recall 18.18% -> 27.27%).
+- Per-speaker raw accuracy improved or tied on 10/11 speakers versus v3
+  (largest gains `a10og` +10.61 pp, `e06ar` +9.09 pp, `v01na` +5.30 pp;
+  `c12zc`, `l04ac`, `l11it` retained the v3 epoch-0 state, `o08ea`/`r10uo`
+  tied raw accuracy); `r09aa` declined -6.06 pp. Per-speaker raw accuracy
+  range 30.3%-82.6%.
+- Final deployment model: warm-started from `checkpoints20_v3/final_all.pt`,
+  20 epochs, best epoch 6, validation speaker `i08uu` (132 commands, excluded
+  from training), training split 1,318 original commands from the other 10
+  speakers (1,488 command slots after oversampling) + 78 negatives. ONNX/TFLite
+  parity max abs logit error <= 5.72e-6 on 64 held-out samples (48 commands
+  from final-validation speaker `i08uu` + 16 held-out negatives).
+- Experiment details, 3-fold screens, continuation control, and caveats: see
+  `results20_v4/STEP2_REPORT.md` and `exports20_v4/EXPORT.md`. No TTS samples
+  were used; multi-seed variance replicates were not run.
 
 ### 20-class v3 results summary (full LOSO, speaker-disjoint validation, 5% negatives, 40-epoch continuation from v2)
 

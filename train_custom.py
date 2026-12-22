@@ -412,7 +412,15 @@ def make_train_loaders(
     heldout_samples: Optional[Sequence[Sample]],
     negative_pools: NegativePools,
     seed: int,
+    command_labels: Optional[Sequence[str]] = None,
 ):
+    original_train_samples = list(train_samples)
+    if command_labels is not None:
+        train_samples, oversample_map = expand_oversampled_command_samples(
+            original_train_samples, command_labels, args.class_oversample
+        )
+    else:
+        oversample_map = parse_class_oversample_specs(args.class_oversample, [])
     aug_cfg = make_augment_config(args)
     bg_augmenter = (
         BackgroundAugmenter(negative_pools, real_prob=args.bg_aug_real_prob)
@@ -481,6 +489,8 @@ def make_train_loaders(
     return {
         "aug_cfg": aug_cfg,
         "train_ds": train_ds,
+        "class_oversample_map": oversample_map,
+        "original_train_samples": original_train_samples,
         "train_loader": None,  # DataLoader built per epoch with deterministic shuffle
         "train_generator": train_loader_generator,
         "val_cmd_ds": val_cmd_ds,
@@ -964,6 +974,79 @@ def compute_command_class_weights(
     return np.asarray(weights, dtype=np.float64)
 
 
+def parse_class_oversample_specs(
+    specs: Optional[Sequence[str]],
+    labels: Sequence[str],
+) -> Dict[int, int]:
+    """Parse ``--class-oversample LABEL_OR_INDEX=FACTOR`` entries.
+
+    Factors are integer repeat counts for command classes 0..18; factor 1 is
+    a no-op.  Returns an index -> factor mapping.  Invalid/unknown targets are
+    rejected instead of silently changing the wrong class.
+    """
+    mapping: Dict[int, int] = {}
+    if not specs:
+        return mapping
+    label_to_idx = {name: idx for idx, name in enumerate(labels)}
+    for raw in specs:
+        text = str(raw).strip()
+        if not text:
+            continue
+        if "=" not in text:
+            raise ValueError(
+                f"--class-oversample expects LABEL_OR_INDEX=FACTOR, got {raw!r}"
+            )
+        key, value = text.rsplit("=", 1)
+        key = key.strip()
+        value = value.strip()
+        try:
+            factor = int(value)
+        except ValueError as exc:
+            raise ValueError(
+                f"--class-oversample factor must be an integer, got {raw!r}"
+            ) from exc
+        if factor < 1:
+            raise ValueError(
+                f"--class-oversample factor must be >= 1, got {raw!r}"
+            )
+        if key.isdigit():
+            idx = int(key)
+        elif key in label_to_idx:
+            idx = int(label_to_idx[key])
+        else:
+            raise ValueError(
+                f"Unknown --class-oversample target {key!r}. "
+                f"Available command labels: {list(labels)}"
+            )
+        if idx < 0 or idx >= 19:
+            raise ValueError(
+                f"--class-oversample target index must be 0..18, got {raw!r}"
+            )
+        mapping[idx] = factor
+    return mapping
+
+
+def expand_oversampled_command_samples(
+    samples: Sequence[Sample],
+    command_labels: Sequence[str],
+    specs: Optional[Sequence[str]],
+) -> Tuple[List[Sample], Dict[int, int]]:
+    """Repeat selected command training samples for per-epoch oversampling.
+
+    The expanded list is deterministic; each repeated slot gets its own dataset
+    index, so augmentation RNG differs between copies and across epochs.  With
+    no specs the input list is returned unchanged (preserving v2 RNG order).
+    """
+    mapping = parse_class_oversample_specs(specs, command_labels)
+    if not mapping or all(f <= 1 for f in mapping.values()):
+        return list(samples), mapping
+    expanded: List[Sample] = []
+    for sample in samples:
+        factor = mapping.get(int(sample.label), 1)
+        expanded.extend([sample] * factor)
+    return expanded, mapping
+
+
 def make_class_balanced_sample_weights(train_ds: "EpochTrainDataset") -> torch.Tensor:
     """Per-sample sampler weights preserving the configured negative fraction.
 
@@ -1121,6 +1204,7 @@ def save_checkpoint(
             "effective_number_beta": args.effective_number_beta,
             "focal_gamma": args.focal_gamma,
             "class_balanced_sampling": bool(args.class_balanced_sampling),
+            "class_oversample": list(args.class_oversample),
             "ema_decay": args.ema_decay,
             "ema_start_epoch": args.ema_start_epoch,
             "topk_avg": args.topk_avg,
@@ -1170,6 +1254,7 @@ def save_checkpoint(
             "bg_aug_prob": args.bg_aug_prob,
             "warm_start": args.warm_start,
             "class_weighting": args.class_weighting,
+            "class_oversample": list(args.class_oversample),
             "focal_gamma": args.focal_gamma,
             "ema_decay": args.ema_decay,
             "topk_avg": args.topk_avg,
@@ -1202,6 +1287,7 @@ def train_single_model(
         heldout_samples,
         negative_pools,
         seed,
+        command_labels=command_labels,
     )
     train_ds: EpochTrainDataset = bundle["train_ds"]
     val_cmd_loader = bundle["val_cmd_loader"]
@@ -1422,6 +1508,11 @@ def train_single_model(
         + (
             f"; ema_decay={args.ema_decay}"
             if ema_enabled
+            else ""
+        )
+        + (
+            f"; class_oversample={bundle['class_oversample_map']}"
+            if any(f > 1 for f in bundle["class_oversample_map"].values())
             else ""
         )
     )
@@ -1838,6 +1929,9 @@ def train_single_model(
         "class_weighting": args.class_weighting,
         "class_weights": class_weights_np.tolist() if class_weights_np is not None else None,
         "class_balanced_sampling": bool(args.class_balanced_sampling),
+        "class_oversample": list(args.class_oversample),
+        "class_oversample_map": bundle["class_oversample_map"],
+        "train_command_samples_original": len(bundle["original_train_samples"]),
         "warm_start_used": warm_start_used,
         "history": history,
         "heldout_metrics": heldout_metrics,
@@ -2378,6 +2472,12 @@ def aggregate_and_save_results(
             "effective_number_beta": args.effective_number_beta,
             "focal_gamma": args.focal_gamma,
             "class_balanced_sampling": bool(args.class_balanced_sampling),
+            "class_oversample": list(args.class_oversample),
+            "class_oversample_map": (
+                {str(k): int(v) for k, v in (fold_results[0].get("class_oversample_map") or {}).items()}
+                if fold_results
+                else {}
+            ),
             "ema_decay": args.ema_decay,
             "ema_start_epoch": args.ema_start_epoch,
             "topk_avg": args.topk_avg,
@@ -2499,6 +2599,9 @@ def execute_loso_fold(
         "class_weighting": result.get("class_weighting"),
         "class_weights": result.get("class_weights"),
         "class_balanced_sampling": result.get("class_balanced_sampling"),
+        "class_oversample": result.get("class_oversample"),
+        "class_oversample_map": result.get("class_oversample_map"),
+        "train_command_samples_original": result.get("train_command_samples_original"),
         "warm_start_used": result["warm_start_used"],
         "heldout_metrics": heldout_metrics,
         "heldout_accuracy": heldout_metrics.get("accuracy"),
@@ -2652,6 +2755,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--class-balanced-sampling",
         action="store_true",
         help="Use weighted sampling with replacement to equalize command-class counts per epoch",
+    )
+    p.add_argument(
+        "--class-oversample",
+        action="append",
+        default=[],
+        metavar="LABEL_OR_INDEX=FACTOR",
+        help=(
+            "Repeat selected training command class(es) per epoch, e.g. "
+            "--class-oversample '11_Stop movement=4'. Repeatable; default off."
+        ),
     )
     p.add_argument("--ema-decay", type=float, default=0.0, help="EMA decay (0 disables EMA)")
     p.add_argument("--ema-start-epoch", type=int, default=1)
@@ -2862,10 +2975,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "warm_start_used": result["warm_start_used"],
             "trained_speakers": speakers,
             "num_train": len(train_samples),
+            "num_train_effective": result["train_command_samples"],
             "num_val": len(val_samples),
             "val_mode": args.val_mode,
             "val_speakers": val_speaker_names,
             "train_command_samples": result["train_command_samples"],
+            "class_oversample": result.get("class_oversample"),
+            "class_oversample_map": result.get("class_oversample_map"),
             "train_negative_samples_per_epoch": result["train_negative_samples_per_epoch"],
             "effective_negative_fraction": result["effective_negative_fraction"],
             "history": result["history"],

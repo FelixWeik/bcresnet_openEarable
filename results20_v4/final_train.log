@@ -1,0 +1,50 @@
+Loading and validating command dataset...
+Dataset OK: 1450 files, 19 command classes, 11 speakers: ['a10og', 'c12zc', 'e06ar', 'i08uu', 'l04ac', 'l11it', 'o08ea', 'r09aa', 'r10uo', 'u07ua', 'v01na']
+Labels (19 sorted command folders -> 0..18, plus class 19):
+   0: 01_Trigger photo
+   1: 02_Autofocus
+   2: 03_Move right
+   3: 04_Move left
+   4: 05_Move forward
+   5: 06_Move backward
+   6: 07_Zoom in
+   7: 08_Zoom out
+   8: 09_Focus in
+   9: 10_Focus out
+  10: 11_Stop movement
+  11: 12_Reduce illumination
+  12: 13_Increase illumination
+  13: 14_Illumination on
+  14: 15_Illumination off
+  15: 16_Fluorescence on
+  16: 17_Fluorescence off
+  17: 18_Video on
+  18: 19_Video off
+  19: 20_No_Command
+Preparing/loading cached background-noise windows...
+Negative pools: train=1711 (real=941, synth=770), val=244 (real=134, synth=110), eval=491 (real=270, synth=221); disjoint=True
+Training final all-speaker model: train=1318, val=132 (val speakers=['i08uu'], mode=speaker), neg_fraction=0.05, tau=1.0, epochs=20, device=cpu
+[warm-start] loaded 195 tensors from checkpoints20_v3/final_all.pt (20-class continuation)
+[final] warm-start initial state: val_loss=0.5900 val_cmd_acc=0.5682 val_score=0.6892
+[final] train samples/epoch=1566 (1488 commands + 78 negatives; effective negative fraction=0.0498); class_oversample={10: 4, 0: 2, 7: 2}
+[final] epoch 1/20 train_loss=1.2069 train_acc=0.7209 val_loss=0.5761 val_cmd_acc=0.5606 val_cmd_f1=0.5476 val_neg_rej=0.9877 val_score=0.6848 (9.8s)
+[final] epoch 2/20 train_loss=1.1203 train_acc=0.7356 val_loss=0.6005 val_cmd_acc=0.5758 val_cmd_f1=0.5563 val_neg_rej=0.9918 val_score=0.6947 (9.9s)
+[final] epoch 3/20 train_loss=1.1938 train_acc=0.7229 val_loss=0.6164 val_cmd_acc=0.5076 val_cmd_f1=0.5007 val_neg_rej=0.9959 val_score=0.6520 (9.7s)
+[final] epoch 4/20 train_loss=1.2129 train_acc=0.7146 val_loss=0.6098 val_cmd_acc=0.5682 val_cmd_f1=0.5771 val_neg_rej=0.9877 val_score=0.6967 (9.6s)
+[final] epoch 5/20 train_loss=1.1657 train_acc=0.7331 val_loss=0.5544 val_cmd_acc=0.5833 val_cmd_f1=0.5846 val_neg_rej=1.0000 val_score=0.7087 (9.6s)
+[final] epoch 6/20 train_loss=1.1779 train_acc=0.7312 val_loss=0.5210 val_cmd_acc=0.6136 val_cmd_f1=0.6125 val_neg_rej=0.9959 val_score=0.7280 (9.5s)
+[final] epoch 7/20 train_loss=1.2242 train_acc=0.7114 val_loss=0.5368 val_cmd_acc=0.5833 val_cmd_f1=0.5862 val_neg_rej=1.0000 val_score=0.7092 (9.8s)
+[final] epoch 8/20 train_loss=1.1562 train_acc=0.7241 val_loss=0.5417 val_cmd_acc=0.5303 val_cmd_f1=0.5191 val_neg_rej=1.0000 val_score=0.6678 (9.7s)
+[final] epoch 9/20 train_loss=1.1575 train_acc=0.7337 val_loss=0.5964 val_cmd_acc=0.5455 val_cmd_f1=0.5449 val_neg_rej=0.9959 val_score=0.6804 (9.8s)
+[final] epoch 10/20 train_loss=1.1336 train_acc=0.7510 val_loss=0.5577 val_cmd_acc=0.5682 val_cmd_f1=0.5605 val_neg_rej=1.0000 val_score=0.6954 (9.6s)
+[final] epoch 11/20 train_loss=1.1217 train_acc=0.7433 val_loss=0.5935 val_cmd_acc=0.5455 val_cmd_f1=0.5309 val_neg_rej=1.0000 val_score=0.6774 (9.9s)
+[final] epoch 12/20 train_loss=1.1169 train_acc=0.7567 val_loss=0.5744 val_cmd_acc=0.5682 val_cmd_f1=0.5551 val_neg_rej=0.9959 val_score=0.6926 (9.8s)
+[final] epoch 13/20 train_loss=1.0971 train_acc=0.7669 val_loss=0.5563 val_cmd_acc=0.5985 val_cmd_f1=0.5945 val_neg_rej=1.0000 val_score=0.7177 (9.9s)
+[final] epoch 14/20 train_loss=1.1107 train_acc=0.7446 val_loss=0.5695 val_cmd_acc=0.5985 val_cmd_f1=0.5975 val_neg_rej=1.0000 val_score=0.7186 (9.8s)
+[final] epoch 15/20 train_loss=1.0713 train_acc=0.7752 val_loss=0.5350 val_cmd_acc=0.6061 val_cmd_f1=0.6091 val_neg_rej=1.0000 val_score=0.7252 (10.1s)
+[final] epoch 16/20 train_loss=1.0793 train_acc=0.7497 val_loss=0.5344 val_cmd_acc=0.6136 val_cmd_f1=0.6082 val_neg_rej=1.0000 val_score=0.7279 (9.7s)
+[final] epoch 17/20 train_loss=1.0743 train_acc=0.7580 val_loss=0.5272 val_cmd_acc=0.6061 val_cmd_f1=0.6050 val_neg_rej=1.0000 val_score=0.7239 (9.8s)
+[final] epoch 18/20 train_loss=1.1180 train_acc=0.7612 val_loss=0.5536 val_cmd_acc=0.5833 val_cmd_f1=0.5678 val_neg_rej=1.0000 val_score=0.7037 (9.8s)
+[final] epoch 19/20 train_loss=1.0411 train_acc=0.7810 val_loss=0.5561 val_cmd_acc=0.5909 val_cmd_f1=0.5847 val_neg_rej=1.0000 val_score=0.7118 (9.9s)
+[final] epoch 20/20 train_loss=1.0546 train_acc=0.7771 val_loss=0.5434 val_cmd_acc=0.5833 val_cmd_f1=0.5743 val_neg_rej=1.0000 val_score=0.7056 (9.8s)
+Saved final checkpoint: checkpoints20_v4/final_all.pt
